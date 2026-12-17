@@ -1,8 +1,0 @@
-{
-  "name": "love-space",
-  "version": "2.0.0",
-  "private": true,
-  "type": "module",
-  "description": "LOVE SPACE — موقع ساكن (GitHub Pages) + Supabase. لا يحتاج npm للتشغيل.",
-  "scripts": { "test": "node --test tests/games.test.js" }
-}
