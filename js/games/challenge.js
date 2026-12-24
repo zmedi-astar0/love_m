@@ -1,5 +1,6 @@
 import { html, raw, icon, esc } from '../lib/dom.js';
 import { shapeSvg } from './kit.js';
+import { t } from '../i18n.js';
 
 const NAME = { rock: 'حجر', paper: 'ورقة', scissors: 'مقص' };
 
@@ -42,23 +43,22 @@ export const tictactoe = {
 export const numberChallenge = {
   mount(el, { me, partner, send }) {
     el.innerHTML = '<div class="gm-center" id="n"></div>';
-    const root = el.firstChild; let draft = '';
-    const submit = () => { const n = parseInt(draft, 10); if (n) { send({ type: 'guess', n }); draft = ''; } };
-    root.addEventListener('click', (e) => { if (e.target.closest('[data-go]')) submit(); });
-    root.addEventListener('input', (e) => { draft = e.target.value; });
-    root.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    const HINT = { higher: 'أعلى ↑', lower: 'أدنى ↓', correct: 'صحيح!' };
+    const root = el.firstChild;
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-choice]');
+      if (b && !b.disabled) send({ type: 'pick', choice: Number(b.dataset.choice) });
+    });
     return {
       update(v) {
-        const myTurn = v.turn === me.id;
-        const col = (id, label) => html`<div class="card tight"><b>${label}</b><div class="col" style="margin-top:8px">${v.guesses[id].map((g) => html`<div class="row"><b>${g.n}</b><span class="spacer"></span><span class="chip">${HINT[g.hint]}</span></div>`)}${v.guesses[id].length ? '' : html`<span class="muted">—</span>`}</div></div>`;
+        const answered = v.answers[me.id];
         root.innerHTML = html`
-          <p class="muted">خمّنا رقمًا بين ${v.min} و${v.max}. لكل لاعب ${v.maxGuesses} محاولات.</p>
-          <p><b>${myTurn ? 'دورك' : `دور ${partner.displayName}`}</b></p>
-          <div class="row" style="justify-content:center"><input class="input center" id="g" type="number" min="${v.min}" max="${v.max}" inputmode="numeric" style="max-width:150px;font-size:1.4rem" ${myTurn ? '' : 'disabled'} value="${draft}"><button class="btn btn-primary" data-go ${myTurn ? '' : 'disabled'}>خمّن</button></div>
-          <div class="gm-two">${col(me.id, 'أنت')}${col(partner.id, partner.displayName)}</div>
-          ${v.secret ? html`<p>الرقم كان <b>${v.secret}</b></p>` : ''}`.s;
-        if (myTurn) root.querySelector('#g')?.focus();
+          <p class="muted">${t('السؤال')} ${v.index + 1} ${t('من')} ${v.total} · ${t('نقاط التوافق')}: ${v.scores[me.id]}</p>
+          <h2 class="h2 q-text">${t(v.question)}</h2>
+          <div class="gm-row">${v.choices.map((choice, i) => html`<button class="gm-btn" data-choice="${i}" ${answered || v.phase !== 'pick' ? 'disabled' : ''}>${t(choice)}</button>`)}</div>
+          <p class="muted">${v.phase === 'reveal'
+            ? t(v.last.matched ? 'إجابة متطابقة! نقطة توافق لكل منكما.' : 'اختياران مختلفان؛ جرّبا السؤال التالي.')
+            : answered ? `${t('تم اختيار إجابتك. بانتظار')} ${partner.displayName}…` : t('اختارا إجابتكما بسرية؛ لن تظهر الإجابات قبل اختيار الطرفين.')}</p>
+          ${v.phase === 'reveal' ? html`<div class="gm-two"><div class="card tight"><b>${t('أنت')}</b><p>${t(v.choices[v.last.picks[me.id]])}</p></div><div class="card tight"><b>${partner.displayName}</b><p>${t(v.choices[v.last.picks[partner.id]])}</p></div></div>` : ''}`.s;
       },
     };
   },

@@ -58,10 +58,12 @@ begin
   begin perform public.send_message(sid, 'text', '   '); assert false; exception when others then assert sqlerrm = 'bad_message'; end;
   m := public.send_attachment(sid, 'image', 's/' || sid || '/pic.jpg', 'image/jpeg', 1234);
   assert m->>'att_path' like 's/%/pic.jpg', 'attachment';
+  m := public.send_attachment(sid, 'audio', 's/' || sid || '/song.mp3', 'audio/mpeg', 1234, null, 'our song.mp3');
+  assert m->>'body' = 'our song.mp3', 'audio attachment keeps its display name';
   begin perform public.send_attachment(sid, 'image', 's/' || gen_random_uuid() || '/pic.jpg', 'image/jpeg', 1); assert false; exception when others then assert sqlerrm = 'bad_file'; end;
   perform t.as_user(b);
-  assert (select count(*) from public.messages) = 2, 'b reads 2';
-  assert array_length(public.mark_read(sid), 1) = 2, 'mark read';
+  assert (select count(*) from public.messages) = 3, 'b reads 3';
+  assert array_length(public.mark_read(sid), 1) = 3, 'mark read';
   assert array_length(public.mark_read(sid), 1) is null, 'mark read again empty';
   perform t.as_user(c);
   assert (select count(*) from public.messages) = 0, 'c reads none (RLS)';

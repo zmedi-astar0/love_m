@@ -1,6 +1,7 @@
 // الملفات: روابط موقّعة للتخزين الخاص، فحص النوع من المحتوى، ضغط الصور قبل الرفع.
 import { sb, BUCKET } from './supa.js';
 import { ApiError } from './errors.js';
+import { CONFIG } from '../config.js';
 
 const TTL = 6 * 3600; // ست ساعات: أطول من أقصى مدة جلسة (4 ساعات)
 const cache = new Map(); // path -> { url, exp }
@@ -85,7 +86,38 @@ export async function compressImage(file, { max = 1600, quality = 0.85, square =
   return blob;
 }
 
-export async function putFile(path, blob, mime) {
+export async function putFile(path, blob, mime, onProgress) {
+  if (typeof onProgress === 'function') {
+    const { data, error } = await sb.auth.getSession();
+    if (error) throw error;
+    if (!data.session?.access_token) throw new ApiError('انتهت جلسة الدخول. سجّل الدخول مجددًا', 'unauthorized', 401);
+    const base = String(CONFIG.SUPABASE_URL).replace(/\/+$/, '');
+    const objectPath = path.split('/').map(encodeURIComponent).join('/');
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${base}/storage/v1/object/${encodeURIComponent(BUCKET)}/${objectPath}`);
+      xhr.setRequestHeader('apikey', CONFIG.SUPABASE_ANON_KEY);
+      xhr.setRequestHeader('Authorization', `Bearer ${data.session.access_token}`);
+      xhr.setRequestHeader('Content-Type', mime);
+      xhr.setRequestHeader('cache-control', '3600');
+      xhr.setRequestHeader('x-upsert', 'false');
+      xhr.timeout = 120000;
+      xhr.upload.addEventListener('progress', (event) => {
+        if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+      });
+      xhr.addEventListener('load', () => {
+        if (xhr.status >= 200 && xhr.status < 300) { onProgress(100); resolve(); return; }
+        let message = 'تعذّر رفع الملف إلى التخزين';
+        try { const response = JSON.parse(xhr.responseText); message = response.message || response.error || message; } catch { /* رسالة افتراضية */ }
+        reject(new ApiError(message, 'upload_failed', xhr.status));
+      });
+      xhr.addEventListener('error', () => reject(new ApiError('انقطع الاتصال أثناء رفع الملف', 'upload_failed')));
+      xhr.addEventListener('timeout', () => reject(new ApiError('انتهت مهلة رفع الملف. تحقق من اتصالك وحاول مجددًا', 'upload_timeout')));
+      xhr.addEventListener('abort', () => reject(new ApiError('تم إلغاء رفع الملف', 'upload_aborted')));
+      xhr.send(blob);
+    });
+    return;
+  }
   const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: mime, cacheControl: '3600', upsert: false });
   if (error) throw error;
 }

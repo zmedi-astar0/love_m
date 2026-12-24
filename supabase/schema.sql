@@ -13,6 +13,7 @@ create extension if not exists pgcrypto;
 
 -- ---------- تنظيف نسخ قديمة من المخطط (بيانات النسخة السابقة غير متوافقة) ----------
 drop function if exists public.join_session(text, uuid, timestamptz);
+drop function if exists public.send_attachment(uuid, text, text, text, integer, uuid);
 drop table if exists public.message_attachments cascade;
 
 -- ---------- دوال مساعدة عامة ----------
@@ -477,16 +478,17 @@ begin
   return to_jsonb(m);
 end $$;
 
-create or replace function public.send_attachment(p_session uuid, p_kind text, p_path text, p_mime text, p_size integer, p_reply uuid default null) returns jsonb
+create or replace function public.send_attachment(p_session uuid, p_kind text, p_path text, p_mime text, p_size integer, p_reply uuid default null, p_body text default '') returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare s public.sessions%rowtype; m public.messages%rowtype;
+declare s public.sessions%rowtype; m public.messages%rowtype; body text := '';
 begin
   s := public._require_open(p_session);
   if p_kind not in ('image', 'audio') then raise exception 'bad_kind'; end if;
   if p_path is null or left(p_path, 2 + 36 + 1) <> 's/' || p_session::text || '/' or p_path ~ '\.\.' then raise exception 'bad_file'; end if;
   if p_reply is not null and not exists (select 1 from public.messages where id = p_reply and session_id = p_session) then p_reply := null; end if;
+  if p_kind = 'audio' then body := left(btrim(coalesce(p_body, '')), 120); end if;
   insert into public.messages (session_id, sender_id, kind, body, reply_to, att_path, att_mime, att_size)
-  values (p_session, auth.uid(), p_kind, '', p_reply, p_path, left(coalesce(p_mime, ''), 60), greatest(coalesce(p_size, 0), 0)) returning * into m;
+  values (p_session, auth.uid(), p_kind, body, p_reply, p_path, left(coalesce(p_mime, ''), 60), greatest(coalesce(p_size, 0), 0)) returning * into m;
   return to_jsonb(m);
 end $$;
 

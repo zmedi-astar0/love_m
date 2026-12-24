@@ -6,6 +6,7 @@ import { GAME_UI } from '../games/index.js';
 import { GAME_META } from '../games/meta.js';
 import { go } from '../router.js';
 import { playEffect } from '../fx.js';
+import { t } from '../i18n.js';
 
 export async function mount(el) {
   const me = S.user; const partner = S.session.partner;
@@ -19,13 +20,13 @@ export async function mount(el) {
 
   const scoreHtml = (view) => {
     const scores = view?.scores || {};
-    return html`${[me.id, partner.id].map((id) => html`<span class="score-pill ${view?.turn === id || view?.drawer === id ? 'turn' : ''}">${avatar({ ...people[id], online: undefined }, { size: 'sm' })}<span>${id === me.id ? 'أنت' : people[id].displayName}</span><b>${scores[id] ?? 0}</b></span>`)}`;
+  return html`${[me.id, partner.id].map((id) => html`<span class="score-pill ${view?.turn === id || view?.drawer === id ? 'turn' : ''}">${avatar({ ...people[id], online: undefined }, { size: 'sm' })}<span>${id === me.id ? t('أنت') : people[id].displayName}</span><b>${scores[id] ?? 0}</b></span>`)}`;
   };
 
   async function sync(r) {
     room = r;
     if (!r) { $('#g-stage').innerHTML = html`<div class="empty card">لا توجد لعبة جارية.<br><a class="btn btn-primary" style="margin-top:12px" href="#/space/games">اختر لعبة</a></div>`.s; $('#g-name').textContent = ''; return; }
-    $('#g-name').textContent = GAME_META[r.key]?.name || r.key;
+    $('#g-name').textContent = t(GAME_META[r.key]?.name || r.key);
     $('#g-score').innerHTML = scoreHtml(r.view).s;
     const banner = $('#g-banner');
     banner.innerHTML = r.status === 'waiting'
@@ -46,8 +47,11 @@ export async function mount(el) {
     if (r.status === 'over' && r.result) {
       const w = r.result.winnerId;
       if (!celebrated) { celebrated = true; if (w === me.id) playEffect('confetti'); }
-      over.innerHTML = html`<div class="card center result-card"><h2 class="h2">${w ? (w === me.id ? 'فزت!' : `فاز ${partner.displayName}`) : (r.key === 'collabDraw' ? 'اكتملت اللوحة' : 'تعادل')}</h2>
-        <p class="muted">تم حفظ النتيجة في ملفك الشخصي</p><div class="row wrap" style="justify-content:center;margin-top:12px"><button class="btn btn-primary" data-rematch>${icon('play')} إعادة اللعب</button><a class="btn" href="#/space/games">اختيار لعبة أخرى</a></div></div>`.s;
+      const compatibility = r.key === 'numberChallenge';
+      over.innerHTML = html`<div class="card center result-card"><h2 class="h2">${compatibility
+          ? `${t('توافقكما')}: ${r.result?.scores?.[me.id] ?? 0} ${t('نقطة')}`
+          : w ? (w === me.id ? t('فزت!') : `${t('فاز')} ${partner.displayName}`) : t(r.key === 'collabDraw' ? 'اكتملت اللوحة' : 'تعادل')}</h2>
+        <p class="muted">${compatibility ? t('تم حفظ نقاط التوافق في نتيجة اللعبة') : t('تم حفظ النتيجة في ملفك الشخصي')}</p><div class="row wrap" style="justify-content:center;margin-top:12px"><button class="btn btn-primary" data-rematch>${icon('play')} ${t('إعادة اللعب')}</button><a class="btn" href="#/space/games">${t('اختيار لعبة أخرى')}</a></div></div>`.s;
     } else { over.innerHTML = ''; celebrated = false; }
   }
 

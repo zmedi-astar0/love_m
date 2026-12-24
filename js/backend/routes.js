@@ -174,6 +174,12 @@ R('GET', '/api/sessions/:id/messages', async ({ params }) => {
   rows.forEach((m) => firstTime(m.id));
   return { messages: await messageDtos(rows) };
 });
+R('GET', '/api/sessions/:id/music', async ({ params }) => {
+  if (!(await activeSessionOnly(params.id))) return { messages: [] };
+  const { data, error } = await sb.from('messages').select('*').eq('session_id', params.id).eq('kind', 'audio').is('deleted_at', null).order('created_at', { ascending: false }).limit(100);
+  if (error) throw error;
+  return { messages: await messageDtos(data || []) };
+});
 R('POST', '/api/sessions/:id/upload', async ({ params, body }) => {
   const file = body.file;
   if (!(file instanceof Blob)) throw new ApiError('اختر ملفًا أولًا', 'bad_file');
@@ -184,10 +190,13 @@ R('POST', '/api/sessions/:id/upload', async ({ params, body }) => {
   const limit = (head.kind === 'image' ? LIMITS.imageMB : LIMITS.audioMB) * MB;
   if (blob.size > limit) throw new ApiError('حجم الملف أكبر من المسموح', 'too_large');
   const path = `s/${params.id}/${uuid()}.${ext}`;
-  await putFile(path, blob, mime);
+  await putFile(path, blob, mime, head.kind === 'audio' ? body.onProgress : undefined);
+  const fileName = head.kind === 'audio'
+    ? String(body.fileName || '').replace(/[\\/\u0000-\u001f]/g, '').trim().slice(0, 120)
+    : '';
   const replyTo = typeof body.replyTo === 'string' && /^[0-9a-f-]{36}$/.test(body.replyTo) ? body.replyTo : null;
   let row;
-  try { row = await rpc('send_attachment', { p_session: params.id, p_kind: head.kind, p_path: path, p_mime: mime, p_size: blob.size, p_reply: replyTo }); } catch (e) { await removeFiles([path]); throw e; }
+  try { row = await rpc('send_attachment', { p_session: params.id, p_kind: head.kind, p_path: path, p_mime: mime, p_size: blob.size, p_reply: replyTo, p_body: fileName }); } catch (e) { await removeFiles([path]); throw e; }
   const dto = await messageDtoOne(row);
   if (firstTime(dto.id)) bus.emit('chat:message', dto);
   return { message: dto };

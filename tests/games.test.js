@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { registry } from '../js/engine/registry.js';
 import { createGameNet } from '../js/backend/game.js';
 import { mulberry32, publicState } from '../js/engine/util.js';
+import { GAME_RULES } from '../js/games/meta.js';
+import { setLang, t as translate } from '../js/i18n.js';
 
 const A = 'a'; const B = 'b';
 let t = 1_000_000;
@@ -20,6 +22,27 @@ test('كل الألعاب الـ17 تُنشأ وتعرض حالة وتعيد ن�
     assert.ok(m.result(s), k);
   }
 });
+test('لكل لعبة جماعية خطوات إرشادية ظاهرة', () => {
+  for (const key of Object.keys(registry)) {
+    assert.ok(Array.isArray(GAME_RULES[key]) && GAME_RULES[key].length >= 2, `missing instructions for ${key}`);
+  }
+});
+test('إرشادات الألعاب وأسماؤها متاحة بالإنجليزية', () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = { documentElement: {} };
+  try {
+    setLang('en');
+    for (const [key, game] of Object.entries(registry)) {
+      assert.notEqual(translate(game.name), game.name, `missing English title for ${key}`);
+      assert.notEqual(translate(game.description), game.description, `missing English description for ${key}`);
+      for (const step of GAME_RULES[key]) assert.notEqual(translate(step), step, `missing English instructions for ${key}`);
+    }
+  } finally {
+    setLang('ar');
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
 test('حجر ورقة مقص: إخفاء الاختيار وحساب الفائز', () => {
   const s = mk('rps');
   act('rps', s, A, { type: 'pick', choice: 'rock' });
@@ -30,6 +53,23 @@ test('حجر ورقة مقص: إخفاء الاختيار وحساب الفائ�
   for (let i = 0; i < 2; i++) { act('rps', s, A, { type: 'pick', choice: 'rock' }); act('rps', s, B, { type: 'pick', choice: 'scissors' }); }
   assert.equal(s.over, true);
   assert.equal(registry.rps.result(s).winner, A);
+});
+test('اختيارات القلب: تخفي الإجابات حتى يختار الطرفان وتمنح نقطة عند التوافق', () => {
+  const s = mk('numberChallenge');
+  assert.equal(registry.numberChallenge.name, 'اختيارات القلب');
+  act('numberChallenge', s, A, { type: 'pick', choice: 0 });
+  assert.deepEqual(registry.numberChallenge.view(s).answers, { [A]: true, [B]: false });
+  assert.equal(s.last, null);
+  act('numberChallenge', s, B, { type: 'pick', choice: 0 });
+  assert.equal(s.phase, 'reveal');
+  assert.equal(s.last.matched, true);
+  assert.deepEqual(s.scores, { [A]: 1, [B]: 1 });
+  t += 2300;
+  registry.numberChallenge.tick(s, ctx());
+  act('numberChallenge', s, A, { type: 'pick', choice: 0 });
+  act('numberChallenge', s, B, { type: 'pick', choice: 1 });
+  assert.equal(s.last.matched, false);
+  assert.throws(() => act('numberChallenge', s, A, { type: 'pick', choice: 1 }));
 });
 test('إكس أو: الدور والفوز', () => {
   const s = mk('tictactoe');
