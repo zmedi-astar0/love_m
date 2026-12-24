@@ -521,7 +521,8 @@ begin
   loop
     paths := paths
       || coalesce((select array_agg(att_path) from public.messages where session_id = r.id and att_path is not null), '{}')
-      || coalesce((select array_agg(path) from public.drawings where session_id = r.id), '{}');
+      || coalesce((select array_agg(path) from public.drawings where session_id = r.id), '{}')
+      || coalesce((select array_agg(name) from storage.objects where bucket_id = 'love-space' and name like 's/' || r.id || '/g\_%'), '{}');
     delete from public.messages where session_id = r.id;
     delete from public.love_cards where session_id = r.id;
     delete from public.game_rooms where session_id = r.id;
@@ -706,7 +707,7 @@ begin
   if not public.is_session_member(p_session) then raise exception 'forbidden'; end if;
   if s.status <> 'active' or s.expires_at <= now() then raise exception 'session_inactive'; end if;
   if s.owner_id <> auth.uid() then raise exception 'host_only'; end if;
-  if p_key not in ('collabDraw','drawGuess','drawChallenge','quiz','whoKnows','guessWord','memory','trueFalse','completeSentence','rps','tictactoe','numberChallenge','typing','carRace','snake','hockey','obstacleRace') then raise exception 'bad_game'; end if;
+  if p_key not in ('collabDraw','drawGuess','drawChallenge','quiz','whoKnows','guessWord','memory','trueFalse','completeSentence','rps','tictactoe','numberChallenge','situation','typing','carRace','snake','hockey','obstacleRace') then raise exception 'bad_game'; end if;
   if p_status not in ('waiting','playing','over') or jsonb_typeof(p_players) <> 'array' or jsonb_array_length(p_players) <> 2 then raise exception 'bad_room'; end if;
   if not (p_players @> jsonb_build_array(s.owner_id::text) and p_players @> jsonb_build_array(public._partner_of(p_session)::text)) then raise exception 'bad_players'; end if;
   select id into other_room from public.game_rooms where session_id = p_session and status in ('waiting','playing') and id <> p_id limit 1 for update;
@@ -756,7 +757,7 @@ declare uid uuid; played integer; wins integer; s public.sessions%rowtype; affec
 begin
   s := public._require_open(p_session);
   if s.owner_id <> auth.uid() then raise exception 'host_only'; end if;
-  if p_game not in ('collabDraw','drawGuess','drawChallenge','quiz','whoKnows','guessWord','memory','trueFalse','completeSentence','rps','tictactoe','numberChallenge','typing','carRace','snake','hockey','obstacleRace') then raise exception 'bad_game'; end if;
+  if p_game not in ('collabDraw','drawGuess','drawChallenge','quiz','whoKnows','guessWord','memory','trueFalse','completeSentence','rps','tictactoe','numberChallenge','situation','typing','carRace','snake','hockey','obstacleRace') then raise exception 'bad_game'; end if;
   if array_length(p_players, 1) is distinct from 2 or p_players[1] = p_players[2] then raise exception 'bad_players'; end if;
   foreach uid in array p_players loop
     if not public.is_session_member(p_session, uid) then raise exception 'bad_players'; end if;

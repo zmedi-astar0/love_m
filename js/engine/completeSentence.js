@@ -1,4 +1,4 @@
-import { GameError, pickN, winnerByScore, publicState, shiftTimes } from './util.js';
+import { GameError, pickN, winnerByScore, publicState, shiftTimes, readQuestion } from './util.js';
 
 const PROMPTS = [
   'أجمل لحظة قضيناها معًا كانت عندما ...',
@@ -27,6 +27,11 @@ export default {
     return { ...publicState(s), prompt: s._prompts[s.index], myText: s._texts[uid] || null, partnerText: open ? s._texts[s.players.find((p) => p !== uid)] : null, last: s.phase === 'reveal' ? s.last : null };
   },
   action(s, uid, a, { now }) {
+    if (a.type === 'add') {
+      const x = readQuestion(s, a, { choices: false });
+      s._prompts.push(x.q); s.total++;
+      return;
+    }
     const [p1, p2] = s.players;
     if (a.type === 'write') {
       if (s.phase !== 'write') throw new GameError('انتهى وقت الكتابة');

@@ -1,6 +1,6 @@
 // محرك مشترك لألعاب الأسئلة المتزامنة (اختبار المعلومات، صح أم خطأ).
 // الطرفان يجيبان في نفس الوقت، والنقاط تعتمد على صحة الإجابة وسرعتها.
-import { GameError, pickN, shuffle, winnerByScore, publicState, shiftTimes } from './util.js';
+import { GameError, pickN, shuffle, winnerByScore, publicState, shiftTimes, readQuestion } from './util.js';
 
 export function createQuestionGame({ key, name, icon, description, rounds, timeSec, revealMs = 3000, bank, build }) {
   function load(s, now) {
@@ -30,7 +30,9 @@ export function createQuestionGame({ key, name, icon, description, rounds, timeS
     key, name, icon, category: 'quiz', description, tickMs: 300,
     init({ players: [a, b], rng, now, questions = [] }) {
       const custom = questions.filter((q) => Array.isArray(q.options) && q.options.length >= 2 && Number.isInteger(q.correct_index))
-        .map((q) => ({ q: q.prompt, c: q.options, a: q.correct_index }));
+        .map((q) => key === 'trueFalse'
+          ? { s: q.prompt, a: q.correct_index === 0 }
+          : { q: q.prompt, c: q.options, a: q.correct_index });
       const items = custom.length ? custom : bank;
       const total = Math.min(rounds, items.length);
       const s = { total, index: 0, timeSec, scores: { [a]: 0, [b]: 0 }, over: false, last: null, _items: pickN(items, total, rng), _rng: rng };
@@ -39,6 +41,13 @@ export function createQuestionGame({ key, name, icon, description, rounds, timeS
     },
     view(s) { const { _rng, ...rest } = s; return publicState(rest); },
     action(s, uid, a, { now }) {
+      if (a.type === 'add') {
+        const tf = key === 'trueFalse';
+        const x = readQuestion(s, tf ? { ...a, choices: ['صح', 'خطأ'] } : a, { correct: true });
+        s._items.push(tf ? { s: x.q, a: x.a === 0 } : { q: x.q, c: x.c, a: x.a });
+        s.total++;
+        return;
+      }
       if (a.type !== 'answer') throw new GameError('أمر غير معروف');
       if (s.phase !== 'question') throw new GameError('انتهى وقت السؤال');
       if (s._answers[uid]) throw new GameError('أجبت بالفعل');

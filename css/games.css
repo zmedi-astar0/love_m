@@ -41,3 +41,33 @@
 @media (hover: hover) and (pointer: fine) { .dpad { display: none; } }
 .tracks { display: grid; gap: 8px; width: min(600px, 100%); text-align: start; } .tracks > div { display: grid; grid-template-columns: 90px 1fr 50px; gap: 10px; align-items: center; font-size: var(--fs-sm); } .tracks span:last-child { color: var(--bad); }
 .result-card { border-color: var(--accent); animation: pop .5s var(--ease); }
+
+.st { display: grid; gap: var(--sp-4); width: min(640px, 100%); margin-inline: auto; }
+.st-round { text-align: center; color: var(--text-dim); }
+.st-story { padding: var(--sp-5); border-radius: var(--r-xl); border: 1px solid var(--border); background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 28%, transparent), var(--glass) 55%, color-mix(in srgb, var(--accent2) 18%, transparent)); box-shadow: 0 24px 50px -24px var(--shadow); display: grid; gap: var(--sp-3); }
+.st-story h2 { font-size: var(--fs-sm); color: var(--text-dim); }
+.st-story > p { font-size: var(--fs-lg); line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-story .st-secret { font-size: var(--fs-md); border-top: 1px dashed var(--border); padding-top: var(--sp-3); }
+.st-photo { position: relative; isolation: isolate; overflow: hidden; display: grid; place-items: center; width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--glass-strong); cursor: zoom-in; }
+.st-photo::before { content: ""; position: absolute; inset: -30px; z-index: -1; background: var(--photo) center / cover; filter: blur(24px) saturate(1.4); opacity: .65; }
+.st-photo img { max-height: 320px; min-height: 80px; object-fit: contain; border-radius: var(--r-sm); box-shadow: 0 12px 30px -10px var(--shadow); }
+.st-full { max-height: 75dvh; margin-inline: auto; border-radius: var(--r-md); }
+.st-thread { display: flex; flex-direction: column; gap: var(--sp-3); max-height: 52dvh; overflow-y: auto; padding: 2px; }
+.st-thread:empty { display: none; }
+.st-msg { align-self: flex-end; max-width: 85%; min-width: 45%; flex: none; display: grid; gap: 6px; padding: 10px 14px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--glass); overflow-wrap: anywhere; }
+.st-msg.me { align-self: flex-start; background: color-mix(in srgb, var(--accent) 20%, var(--glass)); }
+.st-msg p { white-space: pre-wrap; } .st-msg small { color: var(--text-dim); font-size: var(--fs-xs); }
+.st-msg.correct { border: 2px solid var(--good); background: color-mix(in srgb, var(--good) 24%, var(--glass)); }
+.st-mark { justify-self: end; border-color: var(--good); }
+.st-stamp { justify-self: end; display: inline-flex; align-items: center; gap: 4px; padding: 2px 14px; border: 2px solid var(--good); border-radius: 999px; font-weight: 900; rotate: -6deg; animation: pop .5s var(--ease); }
+.st-form { display: grid; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--r-lg); border: 1px solid var(--border); background: var(--glass); }
+.st-form label { display: grid; gap: 6px; } .st-form textarea { resize: vertical; }
+.st-actions { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.st-form .st-attach { display: inline-flex; position: relative; cursor: pointer; }
+.st-attach input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.st-attach:focus-within { outline: 2px solid var(--accent); }
+.st-preview { flex-basis: 100%; display: flex; align-items: center; gap: var(--sp-3); }
+.st-preview img { width: 76px; height: 76px; object-fit: cover; border-radius: var(--r-sm); border: 1px solid var(--border); }
+.st-wait, .st-done { text-align: center; padding: var(--sp-4); }
+.st-done { display: grid; gap: var(--sp-3); justify-items: center; border-radius: var(--r-lg); border: 1px solid var(--border); background: var(--glass); } .st-done.ok { border-color: var(--good); }
+.st-history summary { cursor: pointer; } .st-history ul { list-style: none; padding: 0; display: grid; gap: 8px; margin-top: 8px; } .st-history li { padding: 10px 14px; border-radius: var(--r-sm); background: var(--glass); } .st-history span { color: var(--text-dim); font-size: var(--fs-xs); }

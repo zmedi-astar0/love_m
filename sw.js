@@ -1,5 +1,5 @@
 // Service Worker: يخزّن هيكل التطبيق للتحميل السريع. لا يخزّن أي طلب إلى Supabase ولا ملفات المستخدمين.
-const CACHE = 'love-space-v4';
+const CACHE = 'love-space-v5';
 const SCOPE = self.registration.scope;
 const SHELL = ['./', 'index.html', 'css/base.css', 'css/components.css', 'css/layout.css', 'css/games.css', 'js/main.js', 'assets/icons.svg', 'assets/favicon.svg', 'vendor/supabase.js'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new URL(u, SCOPE).href))).catch(() => {}).then(() => self.skipWaiting())); });

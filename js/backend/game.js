@@ -156,7 +156,7 @@ export function createGameNet({ me, meName = () => '', isOwner = () => false, pa
       };
       try { await saveRow(room); } catch (error) { dropRoom(); throw error; }
       broadcast(room);
-      deliver(partner, 'invite', { key, name: mod.name, from: meName() });
+      deliver(partner, 'invite', { id: room.id, key, name: mod.name, from: meName() });
       return payload(room, me());
     },
     join(uid) {
@@ -187,6 +187,7 @@ export function createGameNet({ me, meName = () => '', isOwner = () => false, pa
         recalcPause(room, was);
         broadcast(room);
         deliver(uid, 'closed', { by: uid, left: true });
+        deliver(me(), 'left', { by: uid });
         return;
       }
       const current = room;
@@ -201,6 +202,14 @@ export function createGameNet({ me, meName = () => '', isOwner = () => false, pa
       }
       if (room === current) dropRoom();
       for (const p of players) deliver(p, 'closed', { by: uid });
+    },
+    async decline(uid) {
+      if (!room || uid === me() || !room.players.includes(uid) || room.status !== 'waiting') throw new GameError('لا توجد دعوة معلقة');
+      const current = room;
+      await rpc('close_room', { p_session: sessionId(), p_room: current.id });
+      if (room === current) dropRoom();
+      deliver(me(), 'declined', { by: uid });
+      for (const p of current.players) deliver(p, 'closed', { by: uid, declined: true });
     },
     rematch(uid) {
       if (!isOwner() || uid !== me()) throw new GameError('المضيف فقط يستطيع إعادة تشغيل اللعبة');
@@ -272,8 +281,8 @@ export function createGameNet({ me, meName = () => '', isOwner = () => false, pa
         try { return await ask(ev, {}); } catch (e) { if (e.timeout) return { room: fromRow(row, ev === 'game:join' ? uid : null) }; throw e; }
       }
       case 'game:action':
-        if (room) { host.action(uid, p); return {}; }
-        fire(ev, p); return {};
+        if (room) { host.action(uid, p); return { ok: true }; }
+        return ask(ev, p, 6000);
       case 'game:away':
         if (room) { host.presence(uid, false); return {}; }
         fire(ev, p); return {};
@@ -285,6 +294,10 @@ export function createGameNet({ me, meName = () => '', isOwner = () => false, pa
           emit('closed', { by: uid, left: true });
         }
         return {};
+      case 'game:decline':
+        if (room) { await host.decline(uid); return { ok: true }; }
+        await ask(ev, {}, 4000);
+        return { ok: true };
       case 'game:rematch':
         if (room) { host.rematch(uid); return {}; }
         await ask(ev, {}, 4000);
@@ -314,6 +327,7 @@ export function createGameNet({ me, meName = () => '', isOwner = () => false, pa
           else if (ev === 'game:action') host.action(from, p || {});
           else if (ev === 'game:away') host.presence(from, false);
           else if (ev === 'game:leave') { await host.leave(from); reply({ ok: true }); }
+          else if (ev === 'game:decline') { await host.decline(from); reply({ ok: true }); }
           else if (ev === 'game:rematch') { host.rematch(from); reply({ ok: true }); }
           else if (ev === 'game:pause') { host.pause(from); reply({ ok: true }); }
           else if (ev === 'game:resume') { host.resume(from); reply({ ok: true }); }
@@ -337,6 +351,8 @@ export function createGameNet({ me, meName = () => '', isOwner = () => false, pa
       case 'event': emit('event', msg.d); return;
       case 'err': emit('error', msg.d); return;
       case 'invite': emit('invite', msg.d); return;
+      case 'declined': emit('declined', msg.d); return;
+      case 'left': emit('left', msg.d); return;
       case 'closed': dropRoom(); emit('closed', msg.d); return;
       default:
     }

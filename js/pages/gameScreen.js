@@ -7,6 +7,7 @@ import { GAME_META } from '../games/meta.js';
 import { go } from '../router.js';
 import { playEffect } from '../fx.js';
 import { t } from '../i18n.js';
+import { addQuestion, ADDABLE } from '../games/addQuestion.js';
 
 export async function mount(el) {
   const me = S.user; const partner = S.session.partner;
@@ -17,7 +18,7 @@ export async function mount(el) {
     <div class="card tight game-head"><b id="g-name" class="h3"></b><span class="spacer"></span><div class="scoreboard" id="g-score"></div>
       ${S.session.isOwner ? html`<button class="btn btn-sm btn-ghost" data-control="pause" hidden>${icon('pause')} إيقاف مؤقت</button><button class="btn btn-sm btn-ghost" data-control="resume" hidden>${icon('play')} استئناف</button><button class="btn btn-sm btn-ghost" data-control="restart" hidden>${icon('refresh')} إعادة البدء</button>` : ''}
       <button class="btn btn-sm ${S.session.isOwner ? 'btn-danger' : 'btn-ghost'}" data-leave>${icon('x')} ${S.session.isOwner ? 'إنهاء اللعبة' : 'مغادرة اللعبة'}</button></div>
-    <div id="g-banner"></div><div id="g-stage" class="game-stage"></div><div id="g-over"></div></div>`.s;
+    <div id="g-banner"></div><div id="g-stage" class="game-stage"></div><button class="btn" data-addq type="button" hidden>+ أضف سؤال</button><div id="g-over"></div></div>`.s;
   const $ = (s) => el.querySelector(s);
 
   const scoreHtml = (view) => {
@@ -34,6 +35,7 @@ export async function mount(el) {
     if (pause) pause.hidden = r.status !== 'playing' || r.pausedByHost;
     if (resume) resume.hidden = r.status !== 'playing' || !r.pausedByHost;
     if (restart) restart.hidden = r.status === 'waiting';
+    $('[data-addq]').hidden = r.status !== 'playing' || r.paused || !ADDABLE.includes(r.key);
     const banner = $('#g-banner');
     banner.innerHTML = r.status === 'waiting'
       ? html`<div class="card tight center">${r.joined.includes(me.id) ? `بانتظار انضمام ${partner.displayName}…` : 'جارٍ الانضمام…'}</div>`.s
@@ -80,6 +82,7 @@ export async function mount(el) {
       try { await emitAck('game:away'); go('/space/games'); } catch (e) { toast(e.message, 'bad'); }
     }
   });
+  on(el, 'click', '[data-addq]', () => addQuestion(room.key, (a) => emitAck('game:action', a)));
   on(el, 'click', '[data-rematch]', async () => { try { await emitAck('game:rematch'); celebrated = false; } catch (e) { toast(e.message, 'bad'); } });
   on(el, 'click', '[data-control="pause"]', async () => { try { await emitAck('game:pause'); } catch (e) { toast(e.message, 'bad'); } });
   on(el, 'click', '[data-control="resume"]', async () => { try { await emitAck('game:resume'); } catch (e) { toast(e.message, 'bad'); } });

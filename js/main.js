@@ -7,6 +7,7 @@ import { setLang } from './i18n.js';
 import { connectSocket } from './socket.js';
 import { toast, html } from './lib/dom.js';
 import { configured, sb } from './backend/supa.js';
+import './invites.js';
 
 initThemeFromStorage();
 

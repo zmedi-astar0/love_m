@@ -12,6 +12,7 @@ import completeSentence from './completeSentence.js';
 import rps from './rps.js';
 import tictactoe from './tictactoe.js';
 import numberChallenge from './numberChallenge.js';
+import situation from './situation.js';
 import typing from './typing.js';
 import carRace from './carRace.js';
 import snake from './snake.js';
@@ -19,5 +20,5 @@ import hockey from './hockey.js';
 import obstacleRace from './obstacleRace.js';
 
 export const registry = Object.fromEntries(
-  [collabDraw, drawGuess, drawChallenge, quiz, whoKnows, guessWord, memory, trueFalse, completeSentence, rps, tictactoe, numberChallenge, typing, carRace, snake, hockey, obstacleRace].map((m) => [m.key, m]),
+  [collabDraw, drawGuess, drawChallenge, quiz, whoKnows, guessWord, memory, trueFalse, completeSentence, rps, tictactoe, numberChallenge, situation, typing, carRace, snake, hockey, obstacleRace].map((m) => [m.key, m]),
 );

@@ -90,6 +90,8 @@ function syncSessionChannel() {
       if (t === 'state') bus.emit('game:state', d);
       else if (t === 'event') bus.emit('game:event', d);
       else if (t === 'closed') bus.emit('game:closed', d);
+      else if (t === 'declined') bus.emit('game:declined', d);
+      else if (t === 'left') bus.emit('game:left', d);
       else if (t === 'error') { bus.emit('game:error', d); const n = Date.now(); if (n - lastErrToast > 1500) { lastErrToast = n; import('../lib/dom.js').then((m) => m.toast(d.message, 'bad')); } }
       else if (t === 'invite') bus.emit('game:invite', d);
     },

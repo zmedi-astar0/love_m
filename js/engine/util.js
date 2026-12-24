@@ -45,3 +45,15 @@ export const normAr = (s) => String(s ?? '')
   .replace(/ة/g, 'ه').replace(/[ؤئ]/g, 'ء').replace(/\s+/g, ' ').trim().toLowerCase();
 // تأجيل مواعيد الحالة بعد توقف مؤقت (عند عودة اللاعب)
 export function shiftTimes(state, ms, keys) { for (const k of keys) if (typeof state[k] === 'number') state[k] += ms; }
+
+export function readQuestion(s, a, { choices = true, correct = false } = {}) {
+  const q = String(a.text ?? '').trim();
+  const c = choices && Array.isArray(a.choices) ? a.choices.map((x) => String(x).trim()).filter(Boolean) : [];
+  const i = Number(a.correct);
+  if (q.length < 2 || q.length > 160) throw new GameError('اكتب سؤالًا من حرفين إلى 160 حرفًا');
+  if (choices && (c.length < 2 || c.length > 4 || c.some((x) => x.length > 60))) throw new GameError('أضف من إجابتين إلى 4 (حتى 60 حرفًا)');
+  if (correct && !(Number.isInteger(i) && i >= 0 && i < c.length)) throw new GameError('حدّد الإجابة الصحيحة');
+  if ((s._added || 0) >= 20) throw new GameError('وصلتم للحد الأقصى للأسئلة المضافة');
+  s._added = (s._added || 0) + 1;
+  return { q, c, a: i };
+}

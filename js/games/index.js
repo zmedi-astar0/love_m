@@ -12,6 +12,7 @@ export const GAME_UI = {
   rps: () => import('./challenge.js').then((m) => m.rps),
   tictactoe: () => import('./challenge.js').then((m) => m.tictactoe),
   numberChallenge: () => import('./challenge.js').then((m) => m.numberChallenge),
+  situation: () => import('./situation.js').then((m) => m.default),
   typing: () => import('./typing.js').then((m) => m.default),
   snake: () => import('./snake.js').then((m) => m.default),
   hockey: () => import('./hockey.js').then((m) => m.default),

@@ -12,8 +12,8 @@ const ctx = () => ({ rng: mulberry32(7), now: () => t });
 const mk = (key) => { const s = registry[key].init({ players: [A, B], ...ctx() }); s.players = [A, B]; return s; };
 const act = (key, s, uid, a) => registry[key].action(s, uid, a, ctx());
 
-test('كل الألعاب الـ17 تُنشأ وتعرض حالة وتعيد نتيجة', () => {
-  assert.equal(Object.keys(registry).length, 17);
+test('كل الألعاب الـ18 تُنشأ وتعرض حالة وتعيد نتيجة', () => {
+  assert.equal(Object.keys(registry).length, 18);
   for (const [k, m] of Object.entries(registry)) {
     const s = mk(k);
     const v = m.view ? m.view(s, A) : publicState(s);
@@ -71,6 +71,21 @@ test('اختيارات القلب: تخفي الإجابات حتى يختار �
   assert.equal(s.last.matched, false);
   assert.throws(() => act('numberChallenge', s, A, { type: 'pick', choice: 1 }));
 });
+test('احزر الموقف: يخفي الإجابة عن المخمّن ويحتسب التخمين الصحيح مرة واحدة', () => {
+  const s = mk('situation');
+  act('situation', s, A, { type: 'story', text: 'موقف حصل في السفر', answer: 'ضاع مني المفتاح', image: 's/session-1/g_photo.jpg' });
+  assert.equal(registry.situation.view(s, B).story.answer, '');
+  assert.equal(registry.situation.view(s, A).story.answer, 'ضاع مني المفتاح');
+  assert.throws(() => act('situation', s, B, { type: 'guess', image: 's/other/../g_photo.jpg' }), /غير صالحة/);
+  act('situation', s, B, { type: 'guess', text: 'ضاع المفتاح' });
+  act('situation', s, A, { type: 'correct', id: 1 });
+  assert.equal(s.scores[B], 1);
+  assert.throws(() => act('situation', s, A, { type: 'correct', id: 1 }), /ليس هذا دورك/);
+  assert.equal(s.scores[B], 1);
+  act('situation', s, B, { type: 'next' });
+  assert.equal(s.turn, B);
+  assert.equal(s.round, 2);
+});
 test('إكس أو: الدور والفوز', () => {
   const s = mk('tictactoe');
   const first = s.turn; const second = first === A ? B : A;
@@ -115,6 +130,25 @@ test('بنك الأسئلة المخصص يدخل الجولة ولا يكشف �
   act('quiz', s, A, { type: 'answer', choice: correct });
   act('quiz', s, B, { type: 'answer', choice: correct });
   assert.equal(s.last.correct, correct);
+});
+test('إضافة الأسئلة أثناء الجولة وتطبيع بنك صح أو خطأ المخصص', () => {
+  const quiz = mk('quiz');
+  const total = quiz.total;
+  act('quiz', quiz, A, { type: 'add', text: 'سؤال مضاف؟', choices: ['إجابة أولى', 'إجابة صحيحة'], correct: 1 });
+  assert.equal(quiz.total, total + 1);
+  assert.deepEqual(quiz._items.at(-1), { q: 'سؤال مضاف؟', c: ['إجابة أولى', 'إجابة صحيحة'], a: 1 });
+  assert.throws(() => act('quiz', quiz, A, { type: 'add', text: '?', choices: ['واحدة'], correct: 0 }));
+  const tf = registry.trueFalse.init({
+    players: [A, B], ...ctx(),
+    questions: [{ prompt: 'اختبار مخصص؟', options: ['صح', 'خطأ'], correct_index: 1 }],
+  });
+  assert.equal(tf.current.text, 'اختبار مخصص؟');
+  assert.equal(tf._correct, 1);
+  act('trueFalse', tf, A, { type: 'add', text: 'إضافة عبارة؟', choices: ['صح', 'خطأ'], correct: 0 });
+  assert.deepEqual(tf._items.at(-1), { s: 'إضافة عبارة؟', a: true });
+  const sentence = mk('completeSentence');
+  act('completeSentence', sentence, A, { type: 'add', text: 'أحب أن ...' });
+  assert.equal(sentence._prompts.at(-1), 'أحب أن ...');
 });
 test('الأسئلة المحفوظة تغذي ألعاب المعرفة والجمل والرسم وخمّن الكلمة', () => {
   const init = (key, questions) => {
@@ -255,5 +289,19 @@ test('شبكة الألعاب: المضيف يبدأ، الضيف ينضم، ل�
   await tick();
   assert.ok(logs[B].some(([t, d]) => t === 'closed' && !d.left));
   assert.equal(nets[A].hosting(), false);
+  nets[A].destroy(); nets[B].destroy();
+});
+
+test('شبكة الألعاب: رفض الدعوة يغلق الغرفة المعلقة ويبلّغ المضيف', async () => {
+  const { A, B, nets, logs, db, setHost } = pair();
+  setHost(A);
+  await nets[A].handle('game:start', { key: 'situation' });
+  await tick();
+  await nets[B].handle('game:decline');
+  await tick();
+  assert.equal(db.room.status, 'over');
+  assert.equal(nets[A].hosting(), false);
+  assert.ok(logs[A].some(([event]) => event === 'declined'));
+  assert.ok(logs[B].some(([event, data]) => event === 'closed' && data.declined));
   nets[A].destroy(); nets[B].destroy();
 });

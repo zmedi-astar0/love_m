@@ -1,4 +1,4 @@
-import { GameError, pickN, winnerByScore, publicState, shiftTimes } from './util.js';
+import { GameError, pickN, winnerByScore, publicState, shiftTimes, readQuestion } from './util.js';
 
 const BANK = [
   { q: 'ما لونك المفضل؟', c: ['الأحمر', 'الأزرق', 'الأخضر', 'الأسود'] },
@@ -35,6 +35,11 @@ export default {
     return { ...publicState(s), question: item.q, choices: item.c, subject, guesser: s.players.find((p) => p !== subject), answeredSubject: s._answer !== undefined };
   },
   action(s, uid, a, { now }) {
+    if (a.type === 'add') {
+      const x = readQuestion(s, a, {});
+      s._items.push({ q: x.q, c: x.c }); s.total++;
+      return;
+    }
     const item = s._items[s.index];
     const subject = s.players[s.index % 2];
     const choice = Number(a.choice);
