@@ -6,6 +6,6 @@
 //  ممنوع وضع مفتاح service_role هنا إطلاقًا.
 // =====================================================================
 export const CONFIG = {
-  SUPABASE_URL: 'https://pvlhpvxalycthuqdhdxc.supabase.co',
-  SUPABASE_ANON_KEY: 'sb_publishable_YdJj51bVd0WAatnhWztoeA_pdVOqQ4c',
+  SUPABASE_URL: 'https://rfytlpunelzsqjxadgfy.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_Gm1zGr15Mc-TlkQb7lp52g_hl-KXJzw',
 };
