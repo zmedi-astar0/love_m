@@ -135,34 +135,32 @@ R('POST', '/api/settings/floating-buttons/:button', async ({ params, body }) => 
   return { ok: true };
 });
 
-async function setProfileImage(field, prefix, file, opts) {
+async function setProfileAvatar(file) {
   const user = await authUser();
   if (!(file instanceof Blob)) throw new ApiError('اختر صورة أولًا', 'bad_file');
   if (file.size > 25 * MB) throw new ApiError('الصورة كبيرة جدًا (الحد الأقصى 25 ميجابايت)', 'too_large');
   const head = await sniffBlob(file);
   if (!head || head.kind !== 'image') throw new ApiError('يُسمح بصور JPG أو PNG أو GIF أو WEBP فقط', 'bad_file');
-  const blob = await compressImage(file, opts);
+  const blob = await compressImage(file, { max: 512, quality: 0.88, square: true });
   if (blob.size > LIMITS.avatarMB * MB) throw new ApiError('حجم الصورة أكبر من المسموح', 'too_large');
-  const path = `u/${user.id}/${prefix}-${uuid()}.jpg`;
+  const path = `u/${user.id}/avatar-${uuid()}.jpg`;
   await putFile(path, blob, 'image/jpeg');
-  const { data: old } = await sb.from('profiles').select(field).eq('id', user.id).maybeSingle();
-  const { error } = await sb.from('profiles').update({ [field]: path }).eq('id', user.id);
+  const { data: old } = await sb.from('profiles').select('avatar_path').eq('id', user.id).maybeSingle();
+  const { error } = await sb.from('profiles').update({ avatar_path: path }).eq('id', user.id);
   if (error) { await removeFiles([path]); throw error; }
-  if (old?.[field]) await removeFiles([old[field]]);
+  if (old?.avatar_path) await removeFiles([old.avatar_path]);
   return full();
 }
-async function clearProfileImage(field) {
+async function clearProfileAvatar() {
   const user = await authUser();
-  const { data: old } = await sb.from('profiles').select(field).eq('id', user.id).maybeSingle();
-  const { error } = await sb.from('profiles').update({ [field]: null }).eq('id', user.id);
+  const { data: old } = await sb.from('profiles').select('avatar_path').eq('id', user.id).maybeSingle();
+  const { error } = await sb.from('profiles').update({ avatar_path: null }).eq('id', user.id);
   if (error) throw error;
-  if (old?.[field]) await removeFiles([old[field]]);
+  if (old?.avatar_path) await removeFiles([old.avatar_path]);
   return full();
 }
-R('POST', '/api/profile/avatar', ({ body }) => setProfileImage('avatar_path', 'avatar', body.file, { max: 512, quality: 0.88, square: true }));
-R('POST', '/api/profile/cover', ({ body }) => setProfileImage('cover_path', 'cover', body.file, { max: 1600, quality: 0.82 }));
-R('POST', '/api/profile/avatar/remove', () => clearProfileImage('avatar_path'));
-R('POST', '/api/profile/cover/remove', () => clearProfileImage('cover_path'));
+R('POST', '/api/profile/avatar', ({ body }) => setProfileAvatar(body.file));
+R('POST', '/api/profile/avatar/remove', () => clearProfileAvatar());
 
 // ---- مكتبة أسئلة المستخدم ----
 const QUESTION_GAMES = ['quiz', 'trueFalse', 'whoKnows', 'completeSentence', 'guessWord', 'drawGuess'];

@@ -171,11 +171,41 @@ button.music-track, .music-track-select { width: 100%; text-align: start; cursor
 @keyframes gift-in { 0% { transform: scale(0) rotate(-20deg); opacity: 0; } 15% { transform: scale(1.15) rotate(4deg); opacity: 1; } 25% { transform: scale(1); } 85% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: translateY(-40px) scale(.9); } }
 
 /* ---- الملف الشخصي ---- */
-.profile-cover { height: clamp(150px, 28vw, 260px); border-radius: var(--r-xl); background: linear-gradient(135deg, var(--accent), var(--accent2)) center center / cover no-repeat; position: relative; overflow: hidden; }
-.profile-image-preview { width: min(100%, 400px); aspect-ratio: 16 / 7; overflow: hidden; margin-inline: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--glass); }
-.profile-image-preview.avatar-preview { width: min(68vw, 240px); aspect-ratio: 1; border-radius: 50%; }
+.profile-page { gap: var(--sp-4); }
+.profile-hero-card { position: relative; overflow: hidden; padding: clamp(20px, 4vw, 36px); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 13%, var(--glass)), var(--glass) 55%, color-mix(in srgb, var(--accent2) 12%, var(--glass))); box-shadow: 0 24px 55px -32px var(--shadow), inset 0 1px 0 color-mix(in srgb, white 24%, transparent); transform-style: preserve-3d; transition: transform .3s var(--ease), box-shadow .3s var(--ease), border-color .3s; animation: profile-card-in .55s var(--ease) both; }
+.profile-hero-card::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(70% 120% at 100% 0%, color-mix(in srgb, var(--accent2) 14%, transparent), transparent 70%); }
+.profile-hero-card:hover { transform: perspective(900px) translateY(-3px) rotateX(.5deg); box-shadow: 0 30px 64px -32px var(--shadow), inset 0 1px 0 color-mix(in srgb, white 30%, transparent); }
+.profile-hero-card:active { transform: perspective(900px) translateY(0) scale(.997); }
+.profile-card-leaving { pointer-events: none; animation: profile-card-out .18s ease-in both; }
+.profile-head { display: flex; gap: var(--sp-5); align-items: center; margin: 0; position: relative; flex-wrap: wrap; }
+.profile-avatar-frame { position: relative; isolation: isolate; display: grid; place-items: center; flex: none; width: clamp(132px, 36vw, 150px); height: clamp(132px, 36vw, 150px); }
+.profile-avatar-frame::before, .profile-avatar-frame::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; }
+.profile-avatar-frame::before { z-index: 0; background: conic-gradient(from 0deg, var(--accent), var(--accent2), var(--orb3), var(--accent)); box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 38%, transparent); animation: profile-ring-rotate 8s linear infinite; }
+.profile-avatar-frame::after { z-index: -1; inset: 5px; background: conic-gradient(var(--accent), var(--accent2), var(--orb3), var(--accent)); filter: blur(13px); opacity: .48; }
+.profile-avatar-frame > .avatar { z-index: 1; filter: drop-shadow(0 8px 13px var(--shadow)); }
+.profile-avatar-edit { position: absolute; z-index: 2; bottom: 4px; inset-inline-end: 4px; cursor: pointer; width: 38px; height: 38px; box-shadow: 0 5px 16px var(--shadow); }
+.profile-identity { min-width: min(100%, 220px); }
+.profile-name-3d { display: inline-block; max-width: 100%; overflow-wrap: anywhere; color: var(--accent); filter: drop-shadow(0 2px 0 color-mix(in srgb, var(--accent) 45%, transparent)) drop-shadow(0 7px 12px color-mix(in srgb, var(--accent2) 25%, transparent)); transform: perspective(600px) rotateX(5deg); transform-origin: center bottom; }
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  .profile-name-3d { color: transparent; background: linear-gradient(105deg, var(--accent) 4%, var(--accent2) 36%, var(--orb3) 50%, var(--accent2) 63%, var(--accent) 96%); background-size: 240% 100%; background-position: 100% 0; background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent; animation: profile-name-light 5.5s ease-in-out infinite; }
+}
+.profile-sections { gap: var(--sp-4); }
+.profile-image-preview { width: min(68vw, 240px); aspect-ratio: 1; overflow: hidden; margin-inline: auto; border: 2px solid color-mix(in srgb, var(--accent) 50%, var(--border)); border-radius: 50%; background: var(--glass); box-shadow: 0 12px 30px -14px var(--shadow); }
 .profile-image-preview img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
-.profile-head { display: flex; gap: var(--sp-4); align-items: flex-end; margin: -52px var(--sp-5) 0; position: relative; flex-wrap: wrap; }
+@keyframes profile-ring-rotate { to { transform: rotate(1turn); } }
+@keyframes profile-name-light { 0%, 62% { background-position: 100% 0; } 100% { background-position: -140% 0; } }
+@keyframes profile-card-in { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes profile-card-out { to { opacity: 0; transform: translateY(-8px) scale(.99); } }
+@media (max-width: 520px) {
+  .profile-hero-card { padding: 18px; }
+  .profile-head { justify-content: center; text-align: center; }
+  .profile-identity .row { justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-hero-card, .profile-hero-card:hover, .profile-hero-card:active, .profile-avatar-frame::before, .profile-name-3d { animation: none; transition: none; transform: none; }
+}
+:root[data-perf="lite"] .profile-hero-card, :root[data-perf="lite"] .profile-hero-card:hover, :root[data-perf="lite"] .profile-hero-card:active,
+:root[data-perf="lite"] .profile-avatar-frame::before, :root[data-perf="lite"] .profile-avatar-frame::after, :root[data-perf="lite"] .profile-name-3d { animation: none !important; transition: none !important; filter: none; transform: none; }
 .ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: var(--sp-3); }
 .ach { text-align: center; padding: var(--sp-3); border-radius: var(--r-md); background: var(--glass); border: 1px solid var(--border); } .ach .icon { width: 34px; height: 34px; color: var(--accent); margin: auto; } .ach.locked { opacity: .35; filter: grayscale(1); }
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-3); }

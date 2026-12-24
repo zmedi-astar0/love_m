@@ -1,38 +1,38 @@
 import { S, bus } from '../state.js';
 import { api } from '../api.js';
-import { html, icon, avatar, nameWithBadge, toast, on, confirmBox, esc, modal } from '../lib/dom.js';
+import { html, icon, avatar, nameWithBadge, toast, on, confirmBox, modal } from '../lib/dom.js';
 import { shell } from '../shell.js';
 import { GAME_META } from '../games/meta.js';
 import { disconnectSocket } from '../socket.js';
 import { go } from '../router.js';
 
-// الملف الشخصي: صورة شخصية + صورة خلفية (غلاف) مع معاينة فورية وإمكانية الإزالة.
-// الصور تُصغَّر وتُضغط في المتصفح قبل الرفع (الصورة الشخصية تُقصّ مربّعة).
+// الملف الشخصي: صورة شخصية مع معاينة فورية وإمكانية التغيير أو الإزالة.
 export async function mount(el) {
   let prof = await api.get('/api/profile');
-  let busy = null; // 'avatar' | 'cover'
+  let busy = false;
+  let leaving = false;
+  let exitTimer;
   const draw = () => {
     const u = prof.user; const st = prof.stats;
-    const cover = u.coverUrl ? `background-image:url('${esc(u.coverUrl)}')` : '';
     el.innerHTML = shell('profile', html`
-      <div class="profile-cover" id="cover" style="${cover}">
-        ${busy === 'cover' ? html`<div class="spinner" style="position:absolute;inset:0;margin:auto"></div>` : ''}
-        <div class="row" style="position:absolute;bottom:12px;inset-inline-end:12px;gap:8px">
-          ${u.coverUrl ? html`<button class="btn btn-sm" data-remove="cover" type="button">${icon('trash')} إزالة</button>` : ''}
-          <label class="btn btn-sm btn-primary" style="cursor:pointer">${icon('camera')} ${u.coverUrl ? 'تغيير' : 'إضافة'} صورة الخلفية<input type="file" accept="image/*" data-up="cover" ${busy ? 'disabled' : ''} hidden></label>
-        </div>
-      </div>
-      <div class="profile-head">
-        <div style="position:relative">${avatar(u, { size: 'xl', badge: false })}
-          <label class="btn btn-icon btn-primary" style="position:absolute;bottom:-4px;inset-inline-end:-4px;cursor:pointer;width:38px;height:38px" title="${u.avatarUrl ? 'تغيير' : 'إضافة'} الصورة الشخصية" aria-label="تغيير الصورة الشخصية">${icon('camera')}<input type="file" accept="image/*" data-up="avatar" ${busy ? 'disabled' : ''} hidden></label>
-        </div>
-        <div class="spacer"><h1 class="h1">${nameWithBadge(u)}</h1><p class="muted">${u.email || ''}</p>
-          <div class="row wrap" style="margin-top:6px;gap:8px">
-            <label class="btn btn-sm" style="cursor:pointer">${icon('image')} ${u.avatarUrl ? 'تغيير الصورة الشخصية' : 'إضافة صورة شخصية'}<input type="file" accept="image/*" data-up="avatar" ${busy ? 'disabled' : ''} hidden></label>
-            ${u.avatarUrl ? html`<button class="btn btn-sm btn-ghost" data-remove="avatar" type="button">${icon('trash')} إزالة الصورة</button>` : ''}
-            ${busy === 'avatar' ? html`<span class="hint">جارٍ الرفع…</span>` : ''}
-          </div></div></div>
-      <div class="col" style="margin-top:20px;gap:16px">
+      <div class="profile-page col">
+        <section class="profile-hero-card card">
+          <div class="profile-head">
+            <div class="profile-avatar-frame">
+              ${avatar(u, { size: 'xl', badge: false })}
+              <label class="btn btn-icon btn-primary profile-avatar-edit" title="${u.avatarUrl ? 'تغيير' : 'إضافة'} الصورة الشخصية" aria-label="تغيير الصورة الشخصية">${icon('camera')}<input type="file" accept="image/*" data-up="avatar" ${busy ? 'disabled' : ''} hidden></label>
+            </div>
+            <div class="profile-identity spacer">
+              <h1 class="h1 profile-name-3d">${nameWithBadge(u)}</h1><p class="muted">${u.email || ''}</p>
+              <div class="row wrap" style="margin-top:6px;gap:8px">
+                <label class="btn btn-sm" style="cursor:pointer">${icon('image')} ${u.avatarUrl ? 'تغيير الصورة الشخصية' : 'إضافة صورة شخصية'}<input type="file" accept="image/*" data-up="avatar" ${busy ? 'disabled' : ''} hidden></label>
+                ${u.avatarUrl ? html`<button class="btn btn-sm btn-ghost" data-remove="avatar" type="button">${icon('trash')} إزالة الصورة</button>` : ''}
+                ${busy ? html`<span class="hint">جارٍ الرفع…</span>` : ''}
+              </div>
+            </div>
+          </div>
+        </section>
+        <div class="col profile-sections">
         <form class="card" id="pf"><h2 class="h3">بياناتي</h2>
           <div class="field" style="margin-top:12px"><label>اسم العرض</label><input class="input" name="displayName" value="${u.displayName}" maxlength="30"></div>
           <div class="field"><label>النبذة الشخصية</label><textarea class="input" name="bio" maxlength="200">${u.bio}</textarea></div>
@@ -46,9 +46,22 @@ export async function mount(el) {
           ${Object.entries(st.byGame).map(([k, g]) => html`<div class="row"><span class="spacer">${GAME_META[k]?.name || k}</span><span class="muted">${g.wins} فوز من ${g.played}</span></div>`)}</div>
         <div class="card"><h2 class="h3">الإنجازات والشارات</h2><div class="ach-grid" style="margin-top:12px">${prof.achievements.map((a) => html`<div class="ach ${a.earnedAt ? '' : 'locked'}">${icon(a.icon)}<b>${a.title}</b><div class="hint">${a.description}</div></div>`)}</div></div>
         <div class="card"><button class="btn btn-danger" data-logout type="button">${icon('logout')} تسجيل الخروج</button></div>
+        </div>
       </div>`).s;
   };
   draw();
+  el.addEventListener('click', (event) => {
+    if (leaving || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href^="#/"]');
+    if (!link || link.target || link.hasAttribute('download')) return;
+    const href = link.getAttribute('href');
+    const card = el.querySelector('.profile-hero-card');
+    if (!card || href === location.hash) return;
+    event.preventDefault();
+    leaving = true;
+    card.classList.add('profile-card-leaving');
+    exitTimer = setTimeout(() => { location.hash = href; }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180);
+  });
   const applyProfile = (p) => {
     prof = p;
     S.user = { ...S.user, ...p.user };
@@ -60,27 +73,26 @@ export async function mount(el) {
     if (!f) return;
     if (busy) return toast('انتظر حتى ينتهي الإجراء الحالي', 'bad');
     if (!f.type.startsWith('image/')) return toast('اختر ملف صورة', 'bad');
-    const kind = input.dataset.up;
-    busy = kind;
+    busy = true;
     const prev = URL.createObjectURL(f);
     const preview = modal(html`<div class="col" style="gap:14px;max-width:440px">
-      <h2 class="h3">${kind === 'cover' ? 'معاينة صورة الخلفية' : 'معاينة الصورة الشخصية'}</h2>
-      <div class="profile-image-preview ${kind === 'avatar' ? 'avatar-preview' : ''}">
-        <img src="${prev}" alt="${kind === 'cover' ? 'معاينة صورة الخلفية' : 'معاينة الصورة الشخصية'}">
+      <h2 class="h3">معاينة الصورة الشخصية</h2>
+      <div class="profile-image-preview">
+        <img src="${prev}" alt="معاينة الصورة الشخصية">
       </div>
       <p class="hint">ستُضغط الصورة وتُحفظ في ملفك الشخصي بعد التأكيد.</p>
       <p class="error-text" data-preview-error role="alert"></p>
       <div class="row"><button class="btn btn-primary spacer" type="button" data-preview-save>حفظ الصورة</button><button class="btn spacer" type="button" data-preview-cancel>إلغاء</button></div>
-    </div>`, { onClose: () => { busy = null; URL.revokeObjectURL(prev); } });
+    </div>`, { onClose: () => { busy = false; URL.revokeObjectURL(prev); } });
     preview.el.querySelector('[data-preview-cancel]').onclick = () => preview.close();
     preview.el.querySelector('[data-preview-save]').onclick = async (buttonEvent) => {
-      if (busy !== kind || preview.el.querySelector('[data-preview-save]').disabled) return;
+      if (!busy || preview.el.querySelector('[data-preview-save]').disabled) return;
       const save = buttonEvent.currentTarget;
       save.disabled = true;
       preview.el.querySelector('[data-preview-cancel]').disabled = true;
       try {
-        applyProfile(await api.upload(`/api/profile/${kind}`, f));
-        toast(kind === 'cover' ? 'تم تحديث صورة الخلفية' : 'تم تحديث الصورة الشخصية', 'good');
+        applyProfile(await api.upload('/api/profile/avatar', f));
+        toast('تم تحديث الصورة الشخصية', 'good');
         preview.close();
         draw();
       } catch (error) {
@@ -91,9 +103,9 @@ export async function mount(el) {
     };
   });
   on(el, 'click', '[data-remove]', async (b) => {
-    const kind = b.dataset.remove;
-    if (!(await confirmBox(kind === 'cover' ? 'إزالة صورة الخلفية؟' : 'إزالة الصورة الشخصية؟', 'يمكنك إضافة صورة جديدة في أي وقت.', { ok: 'إزالة', danger: true }))) return;
-    try { applyProfile(await api.post(`/api/profile/${kind}/remove`)); toast('تمت الإزالة', 'good'); draw(); } catch (e) { toast(e.message, 'bad'); }
+    if (b.dataset.remove !== 'avatar') return;
+    if (!(await confirmBox('إزالة الصورة الشخصية؟', 'يمكنك إضافة صورة جديدة في أي وقت.', { ok: 'إزالة', danger: true }))) return;
+    try { applyProfile(await api.post('/api/profile/avatar/remove')); toast('تمت الإزالة', 'good'); draw(); } catch (e) { toast(e.message, 'bad'); }
   });
   el.addEventListener('submit', async (e) => {
     if (e.target.id !== 'pf') return;
@@ -108,4 +120,5 @@ export async function mount(el) {
       disconnectSocket(); S.user = null; S.session = null; go('/');
     } catch (error) { toast(error.message, 'bad'); }
   });
+  return { destroy() { clearTimeout(exitTimer); } };
 }

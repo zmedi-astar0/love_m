@@ -25,9 +25,9 @@ export async function equippedView(equipped = {}) {
 
 export async function profileDto(pj, extra = {}) {
   if (!pj) return null;
-  const [avatarUrl, coverUrl, equipped] = await Promise.all([signedUrl(pj.avatarPath), signedUrl(pj.coverPath), equippedView(pj.equipped)]);
-  const { avatarPath, coverPath, equipped: _e, ...rest } = pj;
-  return { ...rest, avatarUrl, coverUrl, equipped, ...extra };
+  const [avatarUrl, equipped] = await Promise.all([signedUrl(pj.avatarPath), equippedView(pj.equipped)]);
+  const { avatarPath, coverPath: _coverPath, equipped: _e, ...rest } = pj;
+  return { ...rest, avatarUrl, equipped, ...extra };
 }
 
 export async function sessionDto(sj, { email } = {}) {

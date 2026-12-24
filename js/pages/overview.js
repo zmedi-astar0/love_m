@@ -1,6 +1,6 @@
 import { S } from '../state.js';
 import { api } from '../api.js';
-import { html, icon, avatar, nameWithBadge, on, raw } from '../lib/dom.js';
+import { html, icon, avatar, nameWithBadge, on } from '../lib/dom.js';
 import { GAME_META } from '../games/meta.js';
 
 export async function mount(el) {
@@ -8,7 +8,7 @@ export async function mount(el) {
   const [{ drawings }, { results }] = await Promise.all([api.get(`/api/sessions/${s.id}/drawings`), api.get('/api/games/results')]);
   el.innerHTML = html`
     <div class="col" style="gap:16px">
-      <div class="card" style="overflow:hidden;padding-top:0">${p.coverUrl ? html`<div style="height:110px;margin:0 calc(var(--sp-5,20px)*-1) 12px;background:url('${p.coverUrl}') center/cover"></div>` : ''}<div class="row wrap">${avatar(p, { size: 'lg' })}<div class="spacer"><h2 class="h2">${nameWithBadge(p)}</h2><p class="muted">${p.bio || 'لم يكتب نبذة بعد'}</p></div></div>
+      <div class="card"><div class="row wrap">${avatar(p, { size: 'lg' })}<div class="spacer"><h2 class="h2">${nameWithBadge(p)}</h2><p class="muted">${p.bio || 'لم يكتب نبذة بعد'}</p></div></div>
         ${p.stats ? html`<div class="stat-grid" style="margin-top:16px"><div class="stat"><b>${p.stats.played}</b><span>ألعاب</span></div><div class="stat"><b>${p.stats.wins}</b><span>انتصارات</span></div><div class="stat"><b>${p.achievements?.length ?? 0}</b><span>إنجازات</span></div></div>` : ''}</div>
       <div class="dash-grid">
         <a class="card action-card" href="#/space/games"><span class="big-icon">${icon('gamepad')}</span><div><b class="h3">العبا معًا</b><p class="muted">17 لعبة لاثنين بنتائج محفوظة.</p></div></a>
