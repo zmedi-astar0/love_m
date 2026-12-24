@@ -6,6 +6,7 @@
   --r-sm: 12px; --r-md: 18px; --r-lg: 26px; --r-xl: 34px;
   --blur: 26px; --ease: cubic-bezier(.22,.8,.24,1); --dur: .35s;
   --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+  --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
 }
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 html { font-family: var(--font); font-size: 16px; color: var(--text); background: var(--bg1); -webkit-text-size-adjust: 100%; }

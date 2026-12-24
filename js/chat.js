@@ -1,4 +1,4 @@
-// مكوّن الشات: يعمل داخل لوحة جانبية على الكمبيوتر وكلوحة منزلقة على الموبايل.
+// مكوّن الشات: لوحة عائمة تُفتح من زر الدردشة على الكمبيوتر والهاتف.
 import { S, bus } from './state.js';
 import { api } from './api.js';
 import { emitAck } from './socket.js';
@@ -19,8 +19,7 @@ export function createChat(host, session) {
   const me = S.user.id;
   const msgs = new Map();
   let replyTo = null; let unread = 0; let typingTimer; let recorder = null; let recTimer; let ownedBgs = [];
-  const desktop = () => matchMedia('(min-width: 1000px)').matches;
-  const visible = () => document.visibilityState === 'visible' && (desktop() || host.classList.contains('open'));
+  const visible = () => document.visibilityState === 'visible' && host.classList.contains('open');
 
   host.innerHTML = html`
     <div class="chat-head">

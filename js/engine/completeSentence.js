@@ -16,8 +16,11 @@ export default {
   key: 'completeSentence', name: 'أكمل الجملة', category: 'quiz', icon: 'pen',
   description: 'اكتبا إكمال الجملة، ثم قيّم كلٌّ منكما إجابة الآخر',
   tickMs: 400,
-  init({ players: [a, b], rng }) {
-    return { total: ROUNDS, index: 0, phase: 'write', scores: { [a]: 0, [b]: 0 }, _prompts: pickN(PROMPTS, ROUNDS, rng), _texts: {}, written: {}, _ratings: {}, rated: {}, over: false, nextAt: null, last: null };
+  init({ players: [a, b], rng, questions = [] }) {
+    const custom = questions.map((q) => q.prompt).filter((prompt) => typeof prompt === 'string' && prompt.length >= 2);
+    const prompts = custom.length ? custom : PROMPTS;
+    const total = Math.min(ROUNDS, prompts.length);
+    return { total, index: 0, phase: 'write', scores: { [a]: 0, [b]: 0 }, _prompts: pickN(prompts, total, rng), _texts: {}, written: {}, _ratings: {}, rated: {}, over: false, nextAt: null, last: null };
   },
   view(s, uid) {
     const open = s.phase !== 'write';

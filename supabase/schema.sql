@@ -1,7 +1,7 @@
 -- =====================================================================
 -- LOVE SPACE — مخطط Supabase (PostgreSQL) للنسخة الساكنة (GitHub Pages)
 -- التنفيذ: Supabase Dashboard ← SQL Editor ← New query ← الصق الملف كاملًا ← Run
--- آمن للتشغيل أكثر من مرة (idempotent).
+-- للاستخدام في مشروع جديد. للقواعد القائمة استخدم ملفات migrations بدل إعادة إنشاء المخطط.
 --
 -- المعمارية: لا يوجد خادم. المتصفح يتصل بـ Supabase مباشرة بمفتاح anon (العام بطبيعته).
 -- الأمان كله هنا في قاعدة البيانات:
@@ -11,10 +11,14 @@
 -- =====================================================================
 create extension if not exists pgcrypto;
 
--- ---------- تنظيف نسخ قديمة من المخطط (بيانات النسخة السابقة غير متوافقة) ----------
+-- ---------- استبدال تواقيع RPC قديمة فقط (لا تُحذف بيانات الجداول) ----------
 drop function if exists public.join_session(text, uuid, timestamptz);
 drop function if exists public.send_attachment(uuid, text, text, text, integer, uuid);
-drop table if exists public.message_attachments cascade;
+drop function if exists public.save_room(uuid, uuid, text, text, jsonb, jsonb, timestamptz);
+drop function if exists public.record_game(uuid, text, uuid[], uuid, jsonb, integer);
+drop function if exists public.send_card(uuid, text, text, jsonb);
+drop function if exists public.send_gift(uuid, text);
+drop function if exists public.close_room(uuid);
 
 -- ---------- دوال مساعدة عامة ----------
 create or replace function public.set_updated_at() returns trigger language plpgsql as $$
@@ -34,8 +38,7 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now(),
   last_seen_at timestamptz
 );
--- (النسخة السابقة كانت تخزن البريد هنا؛ لم يعد مطلوبًا ويُحذف حتى لا يظهر للطرف الآخر)
-alter table public.profiles drop column if exists email;
+-- لا نقرأ البريد من هذا الجدول ولا نعرضه للطرف الآخر؛ نترك أي عمود قديم حفاظًا على البيانات.
 
 create table if not exists public.user_settings (
   user_id uuid primary key references public.profiles(id) on delete cascade,
@@ -46,6 +49,15 @@ create table if not exists public.user_settings (
   privacy jsonb not null default '{"show_bio":true,"show_stats":true,"show_achievements":true}',
   equipped jsonb not null default '{}',
   updated_at timestamptz not null default now()
+);
+
+create table if not exists public.floating_button_preferences (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  button_key text not null check (button_key in ('chat','music')),
+  position_x double precision not null check (position_x between 0 and 1),
+  position_y double precision not null check (position_y between 0 and 1),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, button_key)
 );
 
 create table if not exists public.sessions (
@@ -97,9 +109,12 @@ create table if not exists public.love_cards (
   session_id uuid not null references public.sessions(id) on delete cascade,
   sender_id uuid not null references public.profiles(id) on delete cascade,
   receiver_id uuid not null references public.profiles(id) on delete cascade,
+  client_request_id uuid,
   template text not null, message text not null check (char_length(message) <= 240),
   style jsonb not null default '{}', created_at timestamptz not null default now(), opened_at timestamptz
 );
+alter table public.love_cards add column if not exists client_request_id uuid;
+create unique index if not exists idx_cards_request on public.love_cards(sender_id, client_request_id) where client_request_id is not null;
 create index if not exists idx_cards_session on public.love_cards(session_id);
 
 create table if not exists public.gifts (
@@ -112,8 +127,11 @@ create table if not exists public.user_gifts (
   sender_id uuid not null references public.profiles(id) on delete cascade,
   receiver_id uuid not null references public.profiles(id) on delete cascade,
   session_id uuid references public.sessions(id) on delete set null,
+  client_request_id uuid,
   created_at timestamptz not null default now()
 );
+alter table public.user_gifts add column if not exists client_request_id uuid;
+create unique index if not exists idx_user_gifts_request on public.user_gifts(sender_id, client_request_id) where client_request_id is not null;
 create index if not exists idx_user_gifts_receiver on public.user_gifts(receiver_id);
 
 create table if not exists public.game_rooms (
@@ -121,9 +139,12 @@ create table if not exists public.game_rooms (
   session_id uuid not null references public.sessions(id) on delete cascade,
   host_id uuid references public.profiles(id) on delete set null,
   game_key text not null, status text not null, players jsonb not null, state jsonb,
+  settings jsonb not null default '{}', paused_by_host boolean not null default false,
   created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
 alter table public.game_rooms add column if not exists host_id uuid references public.profiles(id) on delete set null;
+alter table public.game_rooms add column if not exists settings jsonb not null default '{}';
+alter table public.game_rooms add column if not exists paused_by_host boolean not null default false;
 create index if not exists idx_rooms_session on public.game_rooms(session_id);
 
 create table if not exists public.game_results (
@@ -133,11 +154,57 @@ create table if not exists public.game_results (
   player_a uuid not null references public.profiles(id) on delete cascade,
   player_b uuid not null references public.profiles(id) on delete cascade,
   winner_id uuid references public.profiles(id) on delete set null,
+  room_id uuid references public.game_rooms(id) on delete set null,
   scores jsonb not null default '{}', duration_ms integer not null default 0,
   created_at timestamptz not null default now()
 );
+alter table public.game_results add column if not exists room_id uuid references public.game_rooms(id) on delete set null;
+create unique index if not exists idx_results_room on public.game_results(room_id) where room_id is not null;
 create index if not exists idx_results_a on public.game_results(player_a);
 create index if not exists idx_results_b on public.game_results(player_b);
+
+create table if not exists public.game_questions (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.profiles(id) on delete cascade,
+  game_key text not null check (game_key in ('quiz','trueFalse','whoKnows','completeSentence','guessWord','drawGuess')),
+  category text not null default 'عام' check (char_length(category) between 1 and 40),
+  difficulty text not null default 'medium' check (difficulty in ('easy','medium','hard')),
+  prompt text not null check (char_length(prompt) between 2 and 180),
+  options jsonb not null default '[]',
+  correct_index integer,
+  shared boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (case
+    when game_key = 'quiz' then jsonb_typeof(options) = 'array'
+      and jsonb_array_length(options) between 2 and 6
+      and correct_index is not null and correct_index between 0 and jsonb_array_length(options) - 1
+    when game_key = 'trueFalse' then jsonb_typeof(options) = 'array'
+      and jsonb_array_length(options) = 2
+      and correct_index is not null and correct_index between 0 and 1
+    when game_key = 'whoKnows' then jsonb_typeof(options) = 'array'
+      and jsonb_array_length(options) between 2 and 6 and correct_index is null
+    when game_key in ('completeSentence','guessWord','drawGuess') then options = '[]'::jsonb and correct_index is null
+    else false
+  end)
+);
+create index if not exists idx_game_questions_owner on public.game_questions(owner_id, game_key, difficulty, created_at desc);
+drop trigger if exists game_questions_updated_at on public.game_questions;
+create trigger game_questions_updated_at before update on public.game_questions for each row execute function public.set_updated_at();
+
+create table if not exists public.solo_game_results (
+  id uuid primary key default gen_random_uuid(),
+  client_request_id uuid,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  game_key text not null check (game_key in ('memory','quiz','trueFalse','loveChoices','typing')),
+  score integer not null check (score >= 0),
+  max_score integer not null check (max_score >= score),
+  details jsonb not null default '{}',
+  duration_ms integer not null default 0 check (duration_ms >= 0),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists idx_solo_results_request on public.solo_game_results(user_id, client_request_id) where client_request_id is not null;
+create index if not exists idx_solo_results_user on public.solo_game_results(user_id, created_at desc);
 
 create table if not exists public.drawings (
   id uuid primary key default gen_random_uuid(),
@@ -246,14 +313,20 @@ end $$;
 
 create or replace function public._stats_json(p_user uuid) returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'played', count(*),
-    'wins', count(*) filter (where winner_id = p_user),
-    'losses', count(*) filter (where winner_id is not null and winner_id <> p_user),
-    'draws', count(*) filter (where winner_id is null),
-    'byGame', coalesce((select jsonb_object_agg(g.game_key, jsonb_build_object('played', g.p, 'wins', g.w))
-                        from (select game_key, count(*) p, count(*) filter (where winner_id = p_user) w
-                              from public.game_results where player_a = p_user or player_b = p_user group by game_key) g), '{}'::jsonb))
-  from public.game_results where player_a = p_user or player_b = p_user
+    'played', (select count(*) from public.game_results where player_a = p_user or player_b = p_user)
+      + (select count(*) from public.solo_game_results where user_id = p_user),
+    'wins', (select count(*) from public.game_results where winner_id = p_user and (player_a = p_user or player_b = p_user)),
+    'losses', (select count(*) from public.game_results where winner_id is not null and winner_id <> p_user and (player_a = p_user or player_b = p_user)),
+    'draws', (select count(*) from public.game_results where winner_id is null and (player_a = p_user or player_b = p_user)),
+    'byGame', coalesce((select jsonb_object_agg(g.game_key, jsonb_build_object('played', g.played, 'wins', g.wins))
+      from (
+        select x.game_key, count(*) as played, count(*) filter (where x.winner_id = p_user) as wins
+        from (
+          select game_key, winner_id from public.game_results where player_a = p_user or player_b = p_user
+          union all
+          select game_key, null::uuid as winner_id from public.solo_game_results where user_id = p_user
+        ) x group by x.game_key
+      ) g), '{}'::jsonb))
 $$;
 
 create or replace function public._earned_json(p_user uuid) returns jsonb language sql stable security definer set search_path = public as $$
@@ -518,17 +591,28 @@ begin
 end $$;
 
 -- ---- البطاقات والهدايا والإشعارات ----
-create or replace function public.send_card(p_session uuid, p_template text, p_message text, p_style jsonb default '{}') returns jsonb
+create or replace function public.send_card(p_session uuid, p_template text, p_message text, p_style jsonb default '{}', p_request uuid default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare s public.sessions%rowtype; partner uuid; c public.love_cards%rowtype; me_name text; msg text := btrim(coalesce(p_message, ''));
+declare s public.sessions%rowtype; partner uuid; c public.love_cards%rowtype; me_name text; msg text := btrim(coalesce(p_message, '')); request_id uuid := coalesce(p_request, gen_random_uuid());
 begin
   s := public._require_open(p_session);
+  select * into c from public.love_cards where sender_id = auth.uid() and client_request_id = request_id;
+  if found then
+    if c.session_id <> p_session then raise exception 'request_reused'; end if;
+    return to_jsonb(c);
+  end if;
   partner := public._partner_of(p_session);
   if partner is null then raise exception 'no_partner'; end if;
   if p_template not in ('romance','sunset','galaxy','garden','gold','ocean') then raise exception 'bad_template'; end if;
   if msg = '' or char_length(msg) > 240 then raise exception 'bad_message'; end if;
-  insert into public.love_cards (session_id, sender_id, receiver_id, template, message, style)
-  values (p_session, auth.uid(), partner, p_template, msg, coalesce(p_style, '{}')) returning * into c;
+  insert into public.love_cards (session_id, sender_id, receiver_id, client_request_id, template, message, style)
+  values (p_session, auth.uid(), partner, request_id, p_template, msg, coalesce(p_style, '{}'))
+  on conflict (sender_id, client_request_id) where client_request_id is not null do nothing returning * into c;
+  if c.id is null then
+    select * into c from public.love_cards where sender_id = auth.uid() and client_request_id = request_id;
+    if c.session_id <> p_session then raise exception 'request_reused'; end if;
+    return to_jsonb(c);
+  end if;
   insert into public.messages (session_id, sender_id, kind, body) values (p_session, auth.uid(), 'card', c.id::text);
   select display_name into me_name from public.profiles where id = auth.uid();
   insert into public.notifications (user_id, type, title, body, data) values (partner, 'card', 'بطاقة حب جديدة', coalesce(me_name, '') || ' أرسل لك بطاقة', jsonb_build_object('cardId', c.id));
@@ -547,15 +631,30 @@ begin
   return to_jsonb(c);
 end $$;
 
-create or replace function public.send_gift(p_session uuid, p_gift text) returns jsonb language plpgsql security definer set search_path = public as $$
-declare s public.sessions%rowtype; partner uuid; g public.gifts%rowtype; ug public.user_gifts%rowtype; me_name text; fx text; eq text;
+create or replace function public.send_gift(p_session uuid, p_gift text, p_request uuid default null) returns jsonb language plpgsql security definer set search_path = public as $$
+declare s public.sessions%rowtype; partner uuid; g public.gifts%rowtype; ug public.user_gifts%rowtype; me_name text; fx text; eq text; request_id uuid := coalesce(p_request, gen_random_uuid());
 begin
   s := public._require_open(p_session);
+  select * into ug from public.user_gifts where sender_id = auth.uid() and client_request_id = request_id;
+  if found then
+    if ug.session_id <> p_session then raise exception 'request_reused'; end if;
+    select * into g from public.gifts where id = ug.gift_id;
+    select display_name into me_name from public.profiles where id = auth.uid();
+    return jsonb_build_object('id', ug.id, 'gift', jsonb_build_object('id', g.id, 'name', g.name, 'kind', g.kind, 'art', g.art), 'effect', coalesce(g.effect, 'hearts'), 'from', me_name);
+  end if;
   select * into g from public.gifts where id = p_gift;
   if not found then raise exception 'gift_not_found'; end if;
   partner := public._partner_of(p_session);
   if partner is null then raise exception 'no_partner'; end if;
-  insert into public.user_gifts (gift_id, sender_id, receiver_id, session_id) values (g.id, auth.uid(), partner, p_session) returning * into ug;
+  insert into public.user_gifts (gift_id, sender_id, receiver_id, session_id, client_request_id)
+  values (g.id, auth.uid(), partner, p_session, request_id)
+  on conflict (sender_id, client_request_id) where client_request_id is not null do nothing returning * into ug;
+  if ug.id is null then
+    select * into ug from public.user_gifts where sender_id = auth.uid() and client_request_id = request_id;
+    if ug.session_id <> p_session then raise exception 'request_reused'; end if;
+    select display_name into me_name from public.profiles where id = auth.uid();
+    return jsonb_build_object('id', ug.id, 'gift', jsonb_build_object('id', g.id, 'name', g.name, 'kind', g.kind, 'art', g.art), 'effect', coalesce(g.effect, 'hearts'), 'from', me_name);
+  end if;
   select display_name into me_name from public.profiles where id = auth.uid();
   select equipped->>'effect' into eq from public.user_settings where user_id = partner;
   if eq is not null then select effect into fx from public.gifts where id = eq; end if;
@@ -595,47 +694,82 @@ end $$;
 
 -- ---- الألعاب ----
 -- حفظ حالة الغرفة (يستدعيها مضيف اللعبة) لاستئنافها لاحقًا
-create or replace function public.save_room(p_id uuid, p_session uuid, p_key text, p_status text, p_players jsonb, p_state jsonb, p_created timestamptz) returns void
+create or replace function public.save_room(
+  p_id uuid, p_session uuid, p_key text, p_status text, p_players jsonb, p_state jsonb,
+  p_created timestamptz, p_settings jsonb default '{}', p_paused boolean default false
+) returns void
 language plpgsql security definer set search_path = public as $$
-declare s public.sessions%rowtype;
+declare s public.sessions%rowtype; other_room uuid; affected integer;
 begin
-  s := public._require_open(p_session);
-  insert into public.game_rooms (id, session_id, host_id, game_key, status, players, state, created_at)
-  values (p_id, p_session, auth.uid(), p_key, p_status, p_players, p_state, coalesce(p_created, now()))
-  on conflict (id) do update set status = excluded.status, players = excluded.players, state = excluded.state, updated_at = now()
-  where public.game_rooms.session_id = p_session and public.game_rooms.host_id = auth.uid();
+  select * into s from public.sessions where id = p_session for update;
+  if not found then raise exception 'session_not_found'; end if;
+  if not public.is_session_member(p_session) then raise exception 'forbidden'; end if;
+  if s.status <> 'active' or s.expires_at <= now() then raise exception 'session_inactive'; end if;
+  if s.owner_id <> auth.uid() then raise exception 'host_only'; end if;
+  if p_key not in ('collabDraw','drawGuess','drawChallenge','quiz','whoKnows','guessWord','memory','trueFalse','completeSentence','rps','tictactoe','numberChallenge','typing','carRace','snake','hockey','obstacleRace') then raise exception 'bad_game'; end if;
+  if p_status not in ('waiting','playing','over') or jsonb_typeof(p_players) <> 'array' or jsonb_array_length(p_players) <> 2 then raise exception 'bad_room'; end if;
+  if not (p_players @> jsonb_build_array(s.owner_id::text) and p_players @> jsonb_build_array(public._partner_of(p_session)::text)) then raise exception 'bad_players'; end if;
+  select id into other_room from public.game_rooms where session_id = p_session and status in ('waiting','playing') and id <> p_id limit 1 for update;
+  if other_room is not null then raise exception 'game_already_running'; end if;
+  insert into public.game_rooms (id, session_id, host_id, game_key, status, players, state, settings, paused_by_host, created_at)
+  values (p_id, p_session, auth.uid(), p_key, p_status, p_players, p_state, coalesce(p_settings, '{}'), coalesce(p_paused, false), coalesce(p_created, now()))
+  on conflict (id) do update set status = excluded.status, players = excluded.players, state = excluded.state,
+    settings = excluded.settings, paused_by_host = excluded.paused_by_host, updated_at = now()
+  where public.game_rooms.session_id = p_session and public.game_rooms.host_id = auth.uid() and public.game_rooms.status <> 'over';
+  get diagnostics affected = row_count;
+  if affected = 0 then raise exception 'room_closed_or_conflict'; end if;
 end $$;
 
-create or replace function public.close_room(p_session uuid) returns void language plpgsql security definer set search_path = public as $$
+create or replace function public.close_room(p_session uuid, p_room uuid default null) returns void language plpgsql security definer set search_path = public as $$
+declare s public.sessions%rowtype;
 begin
   if auth.uid() is null then raise exception 'unauthorized'; end if;
   if not public.is_session_member(p_session) then raise exception 'forbidden'; end if;
-  delete from public.game_rooms where session_id = p_session;
+  select * into s from public.sessions where id = p_session for update;
+  if not found or s.owner_id <> auth.uid() then raise exception 'host_only'; end if;
+  update public.game_rooms set status = 'over', paused_by_host = false, updated_at = now()
+    where session_id = p_session and (p_room is null or id = p_room) and status in ('waiting','playing');
 end $$;
 
 create or replace function public.open_room(p_session uuid) returns jsonb language plpgsql security definer set search_path = public as $$
-declare r public.game_rooms%rowtype;
+declare r public.game_rooms%rowtype; owner_id uuid;
 begin
   if auth.uid() is null then raise exception 'unauthorized'; end if;
   if not public.is_session_member(p_session) then raise exception 'forbidden'; end if;
   select * into r from public.game_rooms where session_id = p_session order by updated_at desc limit 1;
   if not found then return null; end if;
-  return to_jsonb(r);
+  select s.owner_id into owner_id from public.sessions s where s.id = p_session;
+  if owner_id = auth.uid() then return to_jsonb(r); end if;
+  return jsonb_build_object(
+    'id', r.id, 'session_id', r.session_id, 'host_id', r.host_id, 'game_key', r.game_key,
+    'status', r.status, 'players', r.players, 'state', null, 'settings', '{}'::jsonb,
+    'paused_by_host', r.paused_by_host, 'created_at', r.created_at, 'updated_at', r.updated_at
+  );
 end $$;
 
--- تسجيل نتيجة لعبة + منح الإنجازات المرتبطة بها
-create or replace function public.record_game(p_session uuid, p_game text, p_players uuid[], p_winner uuid, p_scores jsonb, p_duration integer) returns void
+-- تسجيل نتيجة مرة واحدة لكل غرفة حتى مع إعادة الطلب بعد انقطاع الاتصال.
+create or replace function public.record_game(
+  p_session uuid, p_game text, p_players uuid[], p_winner uuid, p_scores jsonb, p_duration integer, p_room uuid default null
+) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid; played integer; wins integer;
+declare uid uuid; played integer; wins integer; s public.sessions%rowtype; affected integer;
 begin
-  perform public._require_open(p_session);
-  if array_length(p_players, 1) is distinct from 2 or not (auth.uid() = any (p_players)) then raise exception 'bad_players'; end if;
+  s := public._require_open(p_session);
+  if s.owner_id <> auth.uid() then raise exception 'host_only'; end if;
+  if p_game not in ('collabDraw','drawGuess','drawChallenge','quiz','whoKnows','guessWord','memory','trueFalse','completeSentence','rps','tictactoe','numberChallenge','typing','carRace','snake','hockey','obstacleRace') then raise exception 'bad_game'; end if;
+  if array_length(p_players, 1) is distinct from 2 or p_players[1] = p_players[2] then raise exception 'bad_players'; end if;
   foreach uid in array p_players loop
     if not public.is_session_member(p_session, uid) then raise exception 'bad_players'; end if;
   end loop;
   if p_winner is not null and not (p_winner = any (p_players)) then raise exception 'bad_players'; end if;
-  insert into public.game_results (session_id, game_key, player_a, player_b, winner_id, scores, duration_ms)
-  values (p_session, left(p_game, 40), p_players[1], p_players[2], p_winner, coalesce(p_scores, '{}'), greatest(coalesce(p_duration, 0), 0));
+  if p_room is not null and not exists (
+    select 1 from public.game_rooms where id = p_room and session_id = p_session and host_id = auth.uid() and game_key = p_game and status = 'over'
+  ) then raise exception 'bad_room'; end if;
+  insert into public.game_results (session_id, game_key, player_a, player_b, winner_id, room_id, scores, duration_ms)
+  values (p_session, left(p_game, 40), p_players[1], p_players[2], p_winner, p_room, coalesce(p_scores, '{}'), greatest(coalesce(p_duration, 0), 0))
+  on conflict (room_id) where room_id is not null do nothing;
+  get diagnostics affected = row_count;
+  if affected = 0 then return; end if;
   foreach uid in array p_players loop
     perform public._award(uid, 'first_game');
     select count(*), count(*) filter (where winner_id = uid) into played, wins from public.game_results where player_a = uid or player_b = uid;
@@ -646,6 +780,39 @@ begin
     end if;
     if p_game = 'whoKnows' and coalesce((p_scores ->> uid::text)::integer, 0) >= 6 then perform public._award(uid, 'mind_reader'); end if;
   end loop;
+end $$;
+
+create or replace function public.record_solo_game(p_game text, p_score integer, p_max integer, p_details jsonb default '{}', p_duration integer default 0, p_request uuid default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare result_id uuid;
+begin
+  if auth.uid() is null then raise exception 'unauthorized'; end if;
+  if p_game not in ('memory','quiz','trueFalse','loveChoices','typing') then raise exception 'bad_game'; end if;
+  if p_score < 0 or p_max < p_score or p_max > 10000 then raise exception 'bad_score'; end if;
+  insert into public.solo_game_results (user_id, client_request_id, game_key, score, max_score, details, duration_ms)
+  values (auth.uid(), p_request, p_game, p_score, p_max, coalesce(p_details, '{}'), greatest(coalesce(p_duration, 0), 0))
+  on conflict (user_id, client_request_id) where client_request_id is not null do nothing
+  returning id into result_id;
+  if result_id is null and p_request is not null then
+    select id into result_id from public.solo_game_results where user_id = auth.uid() and client_request_id = p_request;
+  end if;
+  return result_id;
+end $$;
+
+create or replace function public.get_game_questions(p_game text, p_difficulty text default null)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare result jsonb;
+begin
+  if auth.uid() is null then raise exception 'unauthorized'; end if;
+  if p_game not in ('quiz','trueFalse','whoKnows','completeSentence','guessWord','drawGuess') then raise exception 'bad_game'; end if;
+  if p_difficulty is not null and p_difficulty not in ('easy','medium','hard') then raise exception 'bad_difficulty'; end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', id, 'game_key', game_key, 'category', category, 'difficulty', difficulty,
+    'prompt', prompt, 'options', options, 'correct_index', correct_index
+  ) order by created_at desc), '[]'::jsonb)
+  into result from public.game_questions
+  where owner_id = auth.uid() and game_key = p_game and (p_difficulty is null or difficulty = p_difficulty);
+  return result;
 end $$;
 
 create or replace function public.add_drawing(p_session uuid, p_game text, p_path text) returns jsonb language plpgsql security definer set search_path = public as $$
@@ -667,7 +834,7 @@ begin
            where n.nspname = 'public' and p.proname in (
              'bootstrap','current_session','session_view','profile_full','create_session','join_session','end_session','purge_my_sessions',
              'send_message','send_attachment','mark_read','delete_message','send_card','open_card','send_gift','equip_gift','notify_partner',
-             'save_room','close_room','open_room','record_game','add_drawing',
+             'save_room','close_room','open_room','record_game','record_solo_game','get_game_questions','add_drawing',
              'is_session_member','shares_active_session','session_is_open','try_uuid',
              '_sweep','_award','_stats_json','_earned_json','_profile_json','_session_json','_require_open','_partner_of','handle_new_user','enforce_two_members','set_updated_at')
   loop
@@ -681,7 +848,7 @@ begin
            where n.nspname = 'public' and p.proname in (
              'bootstrap','current_session','session_view','profile_full','create_session','join_session','end_session','purge_my_sessions',
              'send_message','send_attachment','mark_read','delete_message','send_card','open_card','send_gift','equip_gift','notify_partner',
-             'save_room','close_room','open_room','record_game','add_drawing','is_session_member','shares_active_session','session_is_open','try_uuid')
+             'save_room','close_room','open_room','record_game','record_solo_game','get_game_questions','add_drawing','is_session_member','shares_active_session','session_is_open','try_uuid')
   loop
     execute format('grant execute on function %s to authenticated', f.sig);
   end loop;
@@ -711,12 +878,18 @@ alter table public.drawings enable row level security;
 alter table public.achievements enable row level security;
 alter table public.user_achievements enable row level security;
 alter table public.notifications enable row level security;
+alter table public.floating_button_preferences enable row level security;
+alter table public.game_questions enable row level security;
+alter table public.solo_game_results enable row level security;
 
 -- صلاحيات الجداول: قراءة فقط للمسجّلين، والكتابة المباشرة محصورة في ملفك وإعداداتك وإشعاراتك.
 revoke all on all tables in schema public from anon, authenticated;
 grant select on public.profiles, public.user_settings, public.sessions, public.session_members, public.messages, public.love_cards,
-  public.gifts, public.user_gifts, public.game_rooms, public.game_results, public.drawings, public.achievements,
-  public.user_achievements, public.notifications to authenticated;
+  public.gifts, public.user_gifts, public.game_results, public.drawings, public.achievements,
+  public.user_achievements, public.notifications, public.floating_button_preferences, public.game_questions, public.solo_game_results to authenticated;
+revoke all on public.game_rooms from anon, authenticated;
+grant insert, update, delete on public.game_questions to authenticated;
+grant insert, update, delete on public.floating_button_preferences to authenticated;
 grant update (display_name, bio, avatar_path, cover_path, last_seen_at) on public.profiles to authenticated;
 grant update (theme, perf_mode, language, sound, privacy) on public.user_settings to authenticated;
 grant update (read_at) on public.notifications to authenticated;
@@ -731,6 +904,15 @@ drop policy if exists settings_select_own on public.user_settings;
 create policy settings_select_own on public.user_settings for select to authenticated using (user_id = auth.uid());
 drop policy if exists settings_update_own on public.user_settings;
 create policy settings_update_own on public.user_settings for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists floating_button_preferences_select_own on public.floating_button_preferences;
+create policy floating_button_preferences_select_own on public.floating_button_preferences for select to authenticated using (user_id = auth.uid());
+drop policy if exists floating_button_preferences_insert_own on public.floating_button_preferences;
+create policy floating_button_preferences_insert_own on public.floating_button_preferences for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists floating_button_preferences_update_own on public.floating_button_preferences;
+create policy floating_button_preferences_update_own on public.floating_button_preferences for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists floating_button_preferences_delete_own on public.floating_button_preferences;
+create policy floating_button_preferences_delete_own on public.floating_button_preferences for delete to authenticated using (user_id = auth.uid());
 
 drop policy if exists sessions_select_members on public.sessions;
 create policy sessions_select_members on public.sessions for select to authenticated using (public.is_session_member(id));
@@ -749,6 +931,16 @@ drop policy if exists user_gifts_select on public.user_gifts;
 create policy user_gifts_select on public.user_gifts for select to authenticated using (receiver_id = auth.uid() or sender_id = auth.uid());
 drop policy if exists results_select on public.game_results;
 create policy results_select on public.game_results for select to authenticated using (player_a = auth.uid() or player_b = auth.uid());
+drop policy if exists questions_select_own on public.game_questions;
+create policy questions_select_own on public.game_questions for select to authenticated using (owner_id = auth.uid());
+drop policy if exists questions_insert_own on public.game_questions;
+create policy questions_insert_own on public.game_questions for insert to authenticated with check (owner_id = auth.uid());
+drop policy if exists questions_update_own on public.game_questions;
+create policy questions_update_own on public.game_questions for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+drop policy if exists questions_delete_own on public.game_questions;
+create policy questions_delete_own on public.game_questions for delete to authenticated using (owner_id = auth.uid());
+drop policy if exists solo_results_select_own on public.solo_game_results;
+create policy solo_results_select_own on public.solo_game_results for select to authenticated using (user_id = auth.uid());
 drop policy if exists user_ach_select on public.user_achievements;
 create policy user_ach_select on public.user_achievements for select to authenticated using (user_id = auth.uid());
 drop policy if exists notif_select on public.notifications;

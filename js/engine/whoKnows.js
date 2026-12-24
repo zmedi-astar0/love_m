@@ -20,8 +20,12 @@ export default {
   key: 'whoKnows', name: 'من يعرف الآخر أكثر', category: 'quiz', icon: 'users',
   description: 'أحدكما يجيب عن نفسه والآخر يخمّن، ثم تتبدلان',
   tickMs: 400,
-  init({ players: [a, b], rng }) {
-    const s = { total: ROUNDS, index: 0, scores: { [a]: 0, [b]: 0 }, _items: pickN(BANK, ROUNDS, rng), over: false, last: null, nextAt: null };
+  init({ players: [a, b], rng, questions = [] }) {
+    const custom = questions.filter((q) => Array.isArray(q.options) && q.options.length >= 2)
+      .map((q) => ({ q: q.prompt, c: q.options }));
+    const items = custom.length ? custom : BANK;
+    const total = Math.min(ROUNDS, items.length);
+    const s = { total, index: 0, scores: { [a]: 0, [b]: 0 }, _items: pickN(items, total, rng), over: false, last: null, nextAt: null };
     s.phase = 'subject';
     return s;
   },

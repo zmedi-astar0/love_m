@@ -102,6 +102,34 @@ test('صح أم خطأ: النقاط حسب السرعة وانتهاء الوق
   assert.ok(s.scores[A] >= 100 && s.scores[B] === 0);
   assert.equal(JSON.stringify(registry.trueFalse.view(mk('trueFalse'), A)).includes('_correct'), false);
 });
+test('بنك الأسئلة المخصص يدخل الجولة ولا يكشف الإجابة قبل النتيجة', () => {
+  const s = registry.quiz.init({
+    players: [A, B], ...ctx(),
+    questions: [{ prompt: 'سؤال اختباري؟', options: ['نعم', 'لا'], correct_index: 1 }],
+  });
+  s.players = [A, B];
+  assert.equal(s.total, 1);
+  assert.equal(registry.quiz.view(s, A).current.text, 'سؤال اختباري؟');
+  assert.equal(JSON.stringify(registry.quiz.view(s, A)).includes('correct_index'), false);
+  const correct = s._correct;
+  act('quiz', s, A, { type: 'answer', choice: correct });
+  act('quiz', s, B, { type: 'answer', choice: correct });
+  assert.equal(s.last.correct, correct);
+});
+test('الأسئلة المحفوظة تغذي ألعاب المعرفة والجمل والرسم وخمّن الكلمة', () => {
+  const init = (key, questions) => {
+    const state = registry[key].init({ players: [A, B], questions, ...ctx() });
+    state.players = [A, B];
+    return state;
+  };
+  assert.equal(registry.whoKnows.view(init('whoKnows', [{ prompt: 'سؤال معرفة؟', options: ['أ', 'ب'] }]), A).question, 'سؤال معرفة؟');
+  assert.equal(registry.completeSentence.view(init('completeSentence', [{ prompt: 'أكمل العبارة ...' }]), A).prompt, 'أكمل العبارة ...');
+  const words = ['قمر', 'وردة', 'مدرسة'].map((prompt) => ({ prompt }));
+  const drawing = init('drawGuess', words);
+  assert.ok(words.every(({ prompt }) => drawing._words.includes(prompt)));
+  assert.equal(registry.drawGuess.view(drawing, A).options.length, 3);
+  assert.deepEqual(registry.guessWord.view(init('guessWord', words), A).suggestions, ['قمر', 'وردة', 'مدرسة']);
+});
 test('خمّن الكلمة: كشف الحروف وحساب الأخطاء والتطبيع', () => {
   const s = mk('guessWord');
   assert.throws(() => act('guessWord', s, B, { type: 'setWord', word: 'قمر' }));
@@ -163,13 +191,14 @@ function pair() {
   const nets = {};
   const rpc = async (name, a) => {
     if (name === 'open_room') return db.room;
-    if (name === 'close_room') { db.room = null; return null; }
-    if (name === 'save_room') { db.room = { id: a.p_id, host_id: nets.host, game_key: a.p_key, status: a.p_status, players: a.p_players, state: a.p_state, created_at: a.p_created }; return null; }
+    if (name === 'close_room') { if (db.room) db.room.status = 'over'; return null; }
+    if (name === 'save_room') { db.room = { id: a.p_id, host_id: nets.host, game_key: a.p_key, status: a.p_status, players: a.p_players, state: a.p_state, settings: a.p_settings, paused_by_host: a.p_paused, created_at: a.p_created }; return null; }
     if (name === 'record_game') { db.results.push(a); return null; }
     throw new Error('rpc ' + name);
   };
   const mk = (me, other) => createGameNet({
     me: () => me, meName: () => me, partnerId: () => other, playersOrder: () => [A, B], sessionId: () => 's1', rpc,
+    isOwner: () => me === A,
     sendG: (msg) => queueMicrotask(() => nets[msg.to ?? other]?.onMessage({ ...msg, from: msg.from || me })),
     emit: (t, d) => logs[me].push([t, d]),
   });
@@ -181,6 +210,7 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
 test('شبكة الألعاب: المضيف يبدأ، الضيف ينضم، لعب كامل، حفظ النتيجة، وإيقاف مؤقت عند الغياب', async () => {
   const { A, B, nets, logs, db, setHost } = pair();
   setHost(A);
+  await assert.rejects(nets[B].handle('game:start', { key: 'rps' }), /المضيف فقط/);
   await assert.rejects(nets[A].handle('game:start', { key: 'nope' }));
   const r = await nets[A].handle('game:start', { key: 'rps' });
   assert.equal(r.room.status, 'waiting');
@@ -199,19 +229,31 @@ test('شبكة الألعاب: المضيف يبدأ، الضيف ينضم، ل�
   assert.equal(last.result.winnerId, A);
   assert.equal(db.results.length, 1);
   assert.equal(db.results[0].p_game, 'rps');
-  // إعادة اللعب
-  await nets[B].handle('game:rematch');
+  // المضيف وحده يعيد اللعب.
+  await assert.rejects(nets[B].handle('game:rematch'), /المضيف فقط/);
+  await nets[A].handle('game:rematch');
   await tick();
   assert.equal(logs[B].filter(([t]) => t === 'state').at(-1)[1].status, 'playing');
+  await nets[A].handle('game:pause');
+  await tick();
+  assert.equal(logs[B].filter(([t]) => t === 'state').at(-1)[1].pausedByHost, true);
+  await assert.rejects(nets[B].handle('game:resume'), /المضيف فقط/);
+  await nets[A].handle('game:resume');
   // غياب الضيف يوقف اللعبة
   nets[A].presence(B, false);
   await tick();
   assert.equal(logs[B].filter(([t]) => t === 'state').at(-1)[1].paused, true);
   await assert.rejects(nets[A].handle('game:action', { type: 'pick', choice: 'rock' }), /عودة/);
-  // خروج الضيف يغلق الغرفة للطرفين
+  // مغادرة الضيف توقف الجولة ولا تغلق غرفة المضيف.
   await nets[B].handle('game:leave');
   await tick();
-  assert.ok(logs[A].some(([t]) => t === 'closed') && logs[B].some(([t]) => t === 'closed') || logs[A].some(([t]) => t === 'closed'));
+  assert.ok(logs[B].some(([t, d]) => t === 'closed' && d.left));
+  assert.equal(nets[A].hosting(), true);
+  assert.equal(logs[A].filter(([event, state]) => event === 'state' && state.paused).length > 0, true);
+  // المضيف وحده ينهي الغرفة للجميع.
+  await nets[A].handle('game:leave');
+  await tick();
+  assert.ok(logs[B].some(([t, d]) => t === 'closed' && !d.left));
   assert.equal(nets[A].hosting(), false);
   nets[A].destroy(); nets[B].destroy();
 });

@@ -7,6 +7,8 @@ export default {
     root.addEventListener('input', (e) => { if (e.target.id === 'wd') word = e.target.value; if (e.target.id === 'ht') hint = e.target.value; });
     root.addEventListener('click', (e) => {
       if (e.target.closest('[data-set]')) send({ type: 'setWord', word: word.trim(), hint });
+      const suggestion = e.target.closest('[data-suggestion]');
+      if (suggestion) { word = suggestion.dataset.suggestion; root.querySelector('#wd').value = word; }
       const l = e.target.closest('[data-l]'); if (l && !l.disabled) send({ type: 'guess', letter: l.dataset.l });
     });
     return {
@@ -15,7 +17,7 @@ export default {
         const word_ = v.masked ? [...v.masked] : [];
         const wrongLeft = v.maxWrong - v.wrong;
         root.innerHTML = html`<span class="muted">الجولة ${v.round} من ${v.rounds}</span>
-          ${v.phase === 'set' ? (setter ? html`<h2 class="h3">اختر كلمة سرية</h2><input class="input center" id="wd" maxlength="12" placeholder="كلمة عربية (2 إلى 12 حرفًا)" autocomplete="off" value="${word}"><input class="input center" id="ht" maxlength="30" placeholder="تلميح اختياري" value="${hint}"><button class="btn btn-primary" data-set>تأكيد الكلمة</button>`
+          ${v.phase === 'set' ? (setter ? html`<h2 class="h3">اختر كلمة سرية</h2><input class="input center" id="wd" maxlength="12" placeholder="كلمة عربية (2 إلى 12 حرفًا)" autocomplete="off" value="${word}"><input class="input center" id="ht" maxlength="30" placeholder="تلميح اختياري" value="${hint}">${v.suggestions?.length ? html`<div class="row wrap">${v.suggestions.map((suggestion) => html`<button class="chip" type="button" data-suggestion="${suggestion}">${suggestion}</button>`)}</div>` : ''}<button class="btn btn-primary" data-set>تأكيد الكلمة</button>`
             : html`<p><b>${partner.displayName} يختار كلمة سرية…</b></p>`) : html`
             ${v.hint ? html`<p class="muted">تلميح: ${v.hint}</p>` : ''}
             <div class="word">${word_.map((c) => html`<span class="slot ${c ? 'on' : ''}">${c || ''}</span>`)}</div>

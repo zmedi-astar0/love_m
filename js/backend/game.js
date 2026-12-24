@@ -4,7 +4,7 @@ import { GameError, publicState } from '../engine/util.js';
 import { registry } from '../engine/registry.js';
 import { uuid } from './media.js';
 
-export function createGameNet({ me, meName = () => '', partnerId, playersOrder, sendG, emit, rpc, sessionId, now = Date.now, rng = Math.random }) {
+export function createGameNet({ me, meName = () => '', isOwner = () => false, partnerId, playersOrder, sendG, emit, rpc, sessionId, now = Date.now, rng = Math.random }) {
   let room = null;            // الغرفة التي أستضيفها
   let restored = null;        // وعد استعادة الغرفة المحفوظة
   let destroyed = false;
@@ -12,18 +12,28 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
   const mctx = () => ({ rng, now });
 
   const modOf = (key) => { const m = registry[key]; if (!m) throw new GameError('لعبة غير معروفة'); return m; };
-  const isPaused = (r) => r.status === 'playing' && r.joined.size < r.players.length;
+  const isPaused = (r) => r.status === 'playing' && (r.pausedByHost || r.joined.size < r.players.length);
 
   function payload(r, uid) {
     const mod = modOf(r.key);
     return {
-      roomId: r.id, key: r.key, status: r.status, players: r.players, joined: [...r.joined], paused: isPaused(r), serverTime: now(),
+      roomId: r.id, key: r.key, status: r.status, players: r.players, joined: [...r.joined], paused: isPaused(r),
+      pausedByHost: !!r.pausedByHost, settings: r.settings || {}, serverTime: now(),
       view: r.state ? (mod.view ? mod.view(r.state, uid) : publicState(r.state)) : null, result: r.result || null,
     };
   }
   const deliver = (uid, t, d) => { if (uid === me()) emit(t, d); else sendG({ t, to: uid, d }); };
   const broadcast = (r) => { for (const uid of r.players) deliver(uid, 'state', payload(r, uid)); };
   const stopTimer = (r) => { if (r.timer) { clearInterval(r.timer); r.timer = null; } };
+
+  async function saveRow(r) {
+    const state = r.state ?? null;
+    if (state && JSON.stringify(state).length > 900000) throw new GameError('حالة اللعبة أكبر من الحد المسموح');
+    await rpc('save_room', {
+      p_id: r.id, p_session: sessionId(), p_key: r.key, p_status: r.status, p_players: r.players,
+      p_state: state, p_created: r.createdAt, p_settings: r.settings || {}, p_paused: !!r.pausedByHost,
+    });
+  }
 
   function scheduleSave(r, immediate = false) {
     const mod = modOf(r.key);
@@ -34,26 +44,40 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
       r.saveTimer = null;
       if (destroyed || room !== r) return;
       try {
-        const state = r.state ?? null;
-        if (state && JSON.stringify(state).length > 900000) return; // حد أمان لحجم الطلب
-        await rpc('save_room', { p_id: r.id, p_session: sessionId(), p_key: r.key, p_status: r.status, p_players: r.players, p_state: state, p_created: r.createdAt });
+        await saveRow(r);
       } catch (e) { console.warn('[ألعاب] تعذّر حفظ الغرفة', e?.message); }
     }, immediate ? 0 : 1500);
   }
 
-  async function finish(r) {
+  async function persistResult(r) {
+    if (r.recorded || r.recording || !r.result || r.status !== 'over') return;
     const mod = modOf(r.key);
+    const res = mod.result(r.state);
+    r.recording = true;
+    try {
+      await rpc('record_game', {
+        p_session: sessionId(), p_room: r.id, p_game: r.key, p_players: r.players,
+        p_winner: res.winner || null, p_scores: res.scores || {},
+        p_duration: Math.max(0, Math.round(now() - (r.startedAt || now()))),
+      });
+      r.recorded = true;
+    } catch (e) {
+      console.warn('[ألعاب] تعذّر حفظ النتيجة، ستتم إعادة المحاولة', e?.message);
+      if (!destroyed && room === r) setTimeout(() => persistResult(r), 3000);
+    } finally {
+      r.recording = false;
+    }
+  }
+
+  async function finish(r) {
+    if (r.status === 'over') return;
     stopTimer(r);
     r.status = 'over';
-    const res = mod.result(r.state);
+    const res = modOf(r.key).result(r.state);
     r.result = { winnerId: res.winner || null, scores: res.scores || {} };
-    if (!r.recorded) {
-      r.recorded = true;
-      try { await rpc('record_game', { p_session: sessionId(), p_game: r.key, p_players: r.players, p_winner: r.result.winnerId, p_scores: r.result.scores, p_duration: Math.max(0, Math.round(now() - (r.startedAt || now()))) }); }
-      catch (e) { console.warn('[ألعاب] تعذّر حفظ النتيجة', e?.message); }
-    }
     broadcast(r);
     scheduleSave(r, true);
+    await persistResult(r);
   }
 
   function startTimer(r) {
@@ -71,7 +95,7 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
 
   function initState(r) {
     const mod = modOf(r.key);
-    r.state = mod.init({ players: r.players, ...mctx() });
+    r.state = mod.init({ players: r.players, settings: r.settings || {}, questions: r.questionBank || [], ...mctx() });
     r.state.players = r.players;
     r.status = 'playing'; r.result = null; r.recorded = false; r.startedAt = now(); r.pausedAt = null;
     startTimer(r);
@@ -91,9 +115,18 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
     restored ||= (async () => {
       try {
         const row = await rpc('open_room', { p_session: sessionId() });
-        if (!row || destroyed || room || row.host_id !== me() || row.status === 'over' || !registry[row.game_key]) return;
-        room = { id: row.id, key: row.game_key, players: row.players, status: row.status, joined: new Set(), state: row.state, createdAt: row.created_at, result: null, recorded: false, startedAt: now(), pausedAt: now() };
+        if (!row || destroyed || room || row.host_id !== me() || !registry[row.game_key]) return;
+        room = {
+          id: row.id, key: row.game_key, players: row.players, status: row.status, joined: new Set(),
+          state: row.state, settings: row.settings || {}, pausedByHost: !!row.paused_by_host,
+          createdAt: row.created_at, result: null, recorded: false, startedAt: now(), pausedAt: now(),
+        };
         if (room.status === 'playing' && room.state) startTimer(room);
+        if (room.status === 'over' && room.state) {
+          const result = modOf(room.key).result(room.state);
+          room.result = { winnerId: result.winner || null, scores: result.scores || {} };
+          persistResult(room);
+        }
       } catch (e) { console.warn('[ألعاب] تعذّرت استعادة الغرفة', e?.message); }
     })();
     return restored;
@@ -101,7 +134,8 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
 
   // ---------- عمليات المضيف ----------
   const host = {
-    async start(key) {
+    async start(key, settings = {}) {
+      if (!isOwner()) throw new GameError('المضيف فقط يستطيع اختيار اللعبة');
       const mod = modOf(key);
       const partner = partnerId();
       if (!partner) throw new GameError('بانتظار انضمام الطرف الآخر');
@@ -110,10 +144,18 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
       const row = await rpc('open_room', { p_session: sessionId() });
       if (row && row.status !== 'over' && row.id !== room?.id) throw new GameError('هناك لعبة جارية؛ أنهِها أولًا');
       dropRoom();
-      await rpc('close_room', { p_session: sessionId() });
-      room = { id: uuid(), key, players: playersOrder(), status: 'waiting', joined: new Set(), state: null, createdAt: new Date().toISOString(), result: null, recorded: false };
+      const players = playersOrder();
+      if (players.length !== 2 || new Set(players).size !== 2 || !players.includes(me())) throw new GameError('أعضاء الجلسة غير صالحين');
+      const questionBank = ['quiz', 'trueFalse', 'whoKnows', 'completeSentence', 'guessWord', 'drawGuess'].includes(key)
+        ? await rpc('get_game_questions', { p_game: key, p_difficulty: settings?.difficulty || null })
+        : [];
+      room = {
+        id: uuid(), key, players, settings: settings && typeof settings === 'object' ? settings : {},
+        questionBank: Array.isArray(questionBank) ? questionBank : [],
+        status: 'waiting', joined: new Set(), state: null, createdAt: new Date().toISOString(), result: null, recorded: false,
+      };
+      try { await saveRow(room); } catch (error) { dropRoom(); throw error; }
       broadcast(room);
-      scheduleSave(room, true);
       deliver(partner, 'invite', { key, name: mod.name, from: meName() });
       return payload(room, me());
     },
@@ -139,18 +181,52 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
     },
     async leave(uid) {
       if (!room || !room.players.includes(uid)) return;
-      const players = room.players;
-      dropRoom();
-      try { await rpc('close_room', { p_session: sessionId() }); } catch { /* ليس حرجًا */ }
+      if (!isOwner() || uid !== me()) {
+        const was = isPaused(room);
+        room.joined.delete(uid);
+        recalcPause(room, was);
+        broadcast(room);
+        deliver(uid, 'closed', { by: uid, left: true });
+        return;
+      }
+      const current = room;
+      const players = current.players;
+      stopTimer(current);
+      clearTimeout(current.saveTimer);
+      current.saveTimer = null;
+      try { await rpc('close_room', { p_session: sessionId(), p_room: current.id }); }
+      catch (error) {
+        if (room === current && current.status === 'playing') startTimer(current);
+        throw error;
+      }
+      if (room === current) dropRoom();
       for (const p of players) deliver(p, 'closed', { by: uid });
     },
     rematch(uid) {
+      if (!isOwner() || uid !== me()) throw new GameError('المضيف فقط يستطيع إعادة تشغيل اللعبة');
       if (!room || !room.players.includes(uid) || room.status !== 'over') throw new GameError('لا يمكن إعادة اللعب الآن');
       if (room.joined.size < 2) throw new GameError('بانتظار عودة الطرف الآخر');
+      room.id = uuid(); room.createdAt = new Date().toISOString(); room.recorded = false; room.result = null;
       room.players = [room.players[1], room.players[0]];
       initState(room);
       broadcast(room);
       scheduleSave(room, true);
+    },
+    pause(uid) {
+      if (!isOwner() || uid !== me()) throw new GameError('المضيف فقط يستطيع إيقاف اللعبة مؤقتًا');
+      if (!room || room.status !== 'playing' || room.pausedByHost) throw new GameError('لا يمكن إيقاف اللعبة الآن');
+      const wasPaused = isPaused(room);
+      room.pausedByHost = true;
+      recalcPause(room, wasPaused);
+      broadcast(room); scheduleSave(room, true);
+    },
+    resume(uid) {
+      if (!isOwner() || uid !== me()) throw new GameError('المضيف فقط يستطيع استئناف اللعبة');
+      if (!room || room.status !== 'playing' || !room.pausedByHost) throw new GameError('اللعبة ليست متوقفة مؤقتًا');
+      const wasPaused = isPaused(room);
+      room.pausedByHost = false;
+      recalcPause(room, wasPaused);
+      broadcast(room); scheduleSave(room, true);
     },
     presence(uid, online) {
       if (!room || !room.players.includes(uid)) return;
@@ -185,7 +261,7 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
   async function handle(ev, p = {}) {
     const uid = me();
     switch (ev) {
-      case 'game:start': return { room: await host.start(String(p.key)) };
+      case 'game:start': return { room: await host.start(String(p.key), p.settings) };
       case 'game:join':
       case 'game:snapshot': {
         await restore();
@@ -205,15 +281,20 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
         if (room) { await host.leave(uid); return {}; }
         try { await ask(ev, {}, 2500); } catch (e) {
           if (!e.timeout) throw e;
-          await rpc('close_room', { p_session: sessionId() }); // المضيف غير متصل: نغلق الغرفة مباشرة
-          sendG({ t: 'closed', to: partnerId(), d: { by: uid } });
-          emit('closed', { by: uid });
+          fire('game:away', {});
+          emit('closed', { by: uid, left: true });
         }
         return {};
       case 'game:rematch':
         if (room) { host.rematch(uid); return {}; }
         await ask(ev, {}, 4000);
         return {};
+      case 'game:pause':
+        if (room) { host.pause(uid); return {}; }
+        await ask(ev, {}, 4000); return {};
+      case 'game:resume':
+        if (room) { host.resume(uid); return {}; }
+        await ask(ev, {}, 4000); return {};
       default: throw new GameError('أمر غير معروف');
     }
   }
@@ -234,6 +315,8 @@ export function createGameNet({ me, meName = () => '', partnerId, playersOrder, 
           else if (ev === 'game:away') host.presence(from, false);
           else if (ev === 'game:leave') { await host.leave(from); reply({ ok: true }); }
           else if (ev === 'game:rematch') { host.rematch(from); reply({ ok: true }); }
+          else if (ev === 'game:pause') { host.pause(from); reply({ ok: true }); }
+          else if (ev === 'game:resume') { host.resume(from); reply({ ok: true }); }
           if (ev === 'game:action' || ev === 'game:away') reply({ ok: true });
         } catch (e) {
           const message = e.expose ? e.message : 'حدث خطأ غير متوقع';

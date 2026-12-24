@@ -83,7 +83,8 @@ function syncSessionChannel() {
   const sid = s.id; const uid = myId();
   const sendG = (msg) => sessCh?.send({ type: 'broadcast', event: 'g', payload: { ...msg, from: msg.from || uid } });
   game = createGameNet({
-    me: myId, meName: () => S.user?.displayName || '', partnerId: partnerOfSession, sessionId: () => sid, rpc, sendG,
+    me: myId, meName: () => S.user?.displayName || '', isOwner: () => !!S.session?.isOwner,
+    partnerId: partnerOfSession, sessionId: () => sid, rpc, sendG,
     playersOrder: () => (S.session?.isOwner ? [uid, partnerOfSession()] : [partnerOfSession(), uid]),
     emit: (t, d) => {
       if (t === 'state') bus.emit('game:state', d);

@@ -26,11 +26,13 @@ export function mount(el, params) {
         <div class="partner-pill" id="pill"></div>
         <span class="countdown" id="cd" title="الوقت المتبقي">${icon('clock')}<span id="cdt">--:--</span></span>
         <span class="spacer"></span>
+        <button class="btn btn-sm" data-reset-fabs type="button" title="إعادة الأزرار العائمة إلى مواضعها الافتراضية">${icon('settings')} مواضع الأزرار</button>
         <button class="btn btn-sm btn-danger" data-end>${icon('logout')} إنهاء الجلسة</button>
       </div>
       <div class="space-body"><div class="tabs" id="tabs">${TABS.map((tab) => html`<a class="tab" data-tab="${tab.id}" href="#/space/${tab.id}">${icon(tab.icon)}${t(tab.label)}</a>`)}</div><div id="body"></div></div>
       <aside class="chat-panel glass" id="chat" aria-label="الشات"></aside>
-      <button class="btn btn-primary btn-icon chat-fab" id="fab" aria-label="فتح الشات">${icon('chat')}<span class="badge" id="fabbadge" hidden>0</span></button>
+      <button class="btn btn-primary btn-icon floating-btn chat-fab" id="fab" type="button" aria-label="فتح الشات">${icon('chat')}<span class="badge" id="fabbadge" hidden>0</span></button>
+      <button class="btn btn-primary btn-icon floating-btn music-fab" id="music-fab" type="button" aria-label="فتح مشغل الموسيقى">${icon('music')}</button>
     </div>`, { wide: true }).s;
 
   const paintPill = () => { const pp = S.session?.partner; if (pp) el.querySelector('#pill').innerHTML = html`${avatar(pp, { size: 'sm' })}<b>${nameWithBadge(pp)}</b><span class="hint">${pp.online ? 'متصل' : 'غير متصل'}</span>`.s; };
@@ -41,60 +43,131 @@ export function mount(el, params) {
 
   const chat = createChat(el.querySelector('#chat'), s);
   const host = el.querySelector('#chat');
-  const fab = el.querySelector('#fab'); const badge = el.querySelector('#fabbadge');
-  let drag = null; let moved = false; let suppressClickTimer = 0;
-  const placeFab = (x, y) => {
-    const r = fab.getBoundingClientRect();
-    const left = Math.max(8, Math.min(x, innerWidth - r.width - 8));
-    const top = Math.max(8, Math.min(y, innerHeight - r.height - 8));
-    Object.assign(fab.style, { left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto', insetInlineStart: 'auto', insetInlineEnd: 'auto' });
+  const fab = el.querySelector('#fab'); const musicFab = el.querySelector('#music-fab'); const badge = el.querySelector('#fabbadge');
+  const margin = () => {
+    const safeBottom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-b')) || 0;
+    return matchMedia('(max-width: 999px)').matches ? 92 + safeBottom : 12 + safeBottom;
+  };
+  const bounds = (button) => {
+    const r = button.getBoundingClientRect();
+    const styles = getComputedStyle(document.documentElement);
+    const minX = 8 + (parseFloat(styles.getPropertyValue('--safe-l')) || 0);
+    const minY = 8 + (parseFloat(styles.getPropertyValue('--safe-t')) || 0);
+    const maxX = Math.max(minX, innerWidth - r.width - 8 - (parseFloat(styles.getPropertyValue('--safe-r')) || 0));
+    const maxY = Math.max(minY, innerHeight - r.height - margin());
+    return { width: r.width, height: r.height, minX, maxX, minY, maxY };
+  };
+  const normalized = (button) => {
+    const r = button.getBoundingClientRect(); const b = bounds(button);
+    return {
+      x: Math.max(0, Math.min(1, (r.left - b.minX) / (b.maxX - b.minX || 1))),
+      y: Math.max(0, Math.min(1, (r.top - b.minY) / (b.maxY - b.minY || 1))),
+    };
+  };
+  const placeFab = (button, x, y, other) => {
+    const b = bounds(button);
+    let left = Math.max(b.minX, Math.min(x, b.maxX)); let top = Math.max(b.minY, Math.min(y, b.maxY));
+    if (other) {
+      const o = other.getBoundingClientRect();
+      const overlaps = (a, c) => a.x < c.right + 10 && a.x + b.width + 10 > c.left && a.y < c.bottom + 10 && a.y + b.height + 10 > c.top;
+      if (overlaps({ x: left, y: top }, o)) {
+        const options = [
+          { x: left, y: o.top - b.height - 12 },
+          { x: left, y: o.bottom + 12 },
+          { x: o.left - b.width - 12, y: top },
+          { x: o.right + 12, y: top },
+        ].filter((p) => p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY);
+        const free = options.find((p) => !overlaps(p, o));
+        if (free) { left = free.x; top = free.y; }
+      }
+    }
+    Object.assign(button.style, { left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto', insetInlineStart: 'auto', insetInlineEnd: 'auto' });
     return { x: left, y: top };
   };
-  try {
-    const saved = JSON.parse(localStorage.getItem('ls_chat_fab_position') || 'null');
-    if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) placeFab(saved.x, saved.y);
-  } catch { /* يستخدم الموضع الافتراضي عند تعذر التخزين */ }
-  const pointerDown = (event) => {
-    if (event.button !== undefined && event.button !== 0) return;
-    const r = fab.getBoundingClientRect();
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: r.left, top: r.top };
-    moved = false;
-    fab.setPointerCapture?.(event.pointerId);
+  const dragCleanups = [];
+  const savedPositions = new Map();
+  const applyPosition = (button, key, position, other) => {
+    savedPositions.set(key, position);
+    const b = bounds(button);
+    placeFab(button, b.minX + position.x * (b.maxX - b.minX), b.minY + position.y * (b.maxY - b.minY), other);
   };
-  const pointerMove = (event) => {
-    if (!drag || drag.id !== event.pointerId) return;
-    const dx = event.clientX - drag.x; const dy = event.clientY - drag.y;
-    if (!moved && Math.hypot(dx, dy) < 6) return;
-    moved = true;
-    fab.classList.add('dragging');
-    placeFab(drag.left + dx, drag.top + dy);
-  };
-  const pointerUp = (event) => {
-    if (!drag || drag.id !== event.pointerId) return;
-    if (moved) {
-      const r = fab.getBoundingClientRect();
-      const position = placeFab(r.left, r.top);
-      try { localStorage.setItem('ls_chat_fab_position', JSON.stringify(position)); } catch { /* يظل الزر قابلًا للتحريك */ }
-      clearTimeout(suppressClickTimer);
-      suppressClickTimer = setTimeout(() => { moved = false; suppressClickTimer = 0; }, 350);
+  function makeDraggable(button, key, activate, other) {
+    let drag = null; let didMove = false; let suppressClick = false; let suppressTimer = 0;
+    const pointerDown = (event) => {
+      if (event.button !== undefined && event.button !== 0) return;
+      const r = button.getBoundingClientRect();
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: r.left, top: r.top };
+      didMove = false;
+      button.setPointerCapture?.(event.pointerId);
+    };
+    const pointerMove = (event) => {
+      if (!drag || drag.id !== event.pointerId) return;
+      const dx = event.clientX - drag.x; const dy = event.clientY - drag.y;
+      if (!didMove && Math.hypot(dx, dy) < 7) return;
+      didMove = true;
+      event.preventDefault();
+      button.classList.add('dragging');
+      placeFab(button, drag.left + dx, drag.top + dy, other);
+    };
+    const pointerUp = (event) => {
+      if (!drag || drag.id !== event.pointerId) return;
+      if (didMove) {
+        placeFab(button, button.getBoundingClientRect().left, button.getBoundingClientRect().top, other);
+        clearTimeout(suppressTimer);
+        suppressClick = true;
+        suppressTimer = setTimeout(() => { suppressClick = false; }, 400);
+        const position = normalized(button);
+        savedPositions.set(key, position);
+        api.post(`/api/settings/floating-buttons/${key}`, position)
+          .catch((error) => toast(error.message, 'bad'));
+      }
+      drag = null;
+      button.classList.remove('dragging');
+    };
+    const click = (event) => {
+      if (suppressClick) { event.preventDefault(); event.stopImmediatePropagation(); suppressClick = false; clearTimeout(suppressTimer); return; }
+      activate();
+    };
+    const resize = () => {
+      if (savedPositions.has(key)) applyPosition(button, key, savedPositions.get(key), other);
+      else if (button.style.left) {
+        const r = button.getBoundingClientRect();
+        placeFab(button, r.left, r.top, other);
+      }
+    };
+    button.addEventListener('pointerdown', pointerDown);
+    button.addEventListener('pointermove', pointerMove);
+    button.addEventListener('pointerup', pointerUp);
+    button.addEventListener('pointercancel', pointerUp);
+    button.addEventListener('click', click);
+    addEventListener('resize', resize);
+    dragCleanups.push(() => {
+      button.removeEventListener('pointerdown', pointerDown); button.removeEventListener('pointermove', pointerMove);
+      button.removeEventListener('pointerup', pointerUp); button.removeEventListener('pointercancel', pointerUp);
+      button.removeEventListener('click', click); removeEventListener('resize', resize); clearTimeout(suppressTimer);
+    });
+  }
+  makeDraggable(fab, 'chat', () => chat.toggle(), musicFab);
+  makeDraggable(musicFab, 'music', () => go('/space/music'), fab);
+  api.get('/api/settings/floating-buttons').then(({ positions }) => {
+    if (positions?.chat && Number.isFinite(positions.chat.x) && Number.isFinite(positions.chat.y)) {
+      applyPosition(fab, 'chat', positions.chat, musicFab);
     }
-    drag = null;
-    fab.classList.remove('dragging');
-  };
-  const resizeFab = () => {
-    if (fab.style.left) {
-      const r = fab.getBoundingClientRect();
-      placeFab(r.left, r.top);
+    if (positions?.music && Number.isFinite(positions.music.x) && Number.isFinite(positions.music.y)) {
+      applyPosition(musicFab, 'music', positions.music, fab);
     }
-  };
-  fab.addEventListener('pointerdown', pointerDown);
-  fab.addEventListener('pointermove', pointerMove);
-  fab.addEventListener('pointerup', pointerUp);
-  fab.addEventListener('pointercancel', pointerUp);
-  addEventListener('resize', resizeFab);
-  fab.addEventListener('click', (event) => {
-    if (moved) { event.preventDefault(); event.stopImmediatePropagation(); moved = false; clearTimeout(suppressClickTimer); suppressClickTimer = 0; return; }
-    chat.toggle();
+  }).catch((error) => toast(error.message, 'bad'));
+  on(el, 'click', '[data-reset-fabs]', async () => {
+    if (!(await confirmBox('إعادة مواضع الأزرار؟', 'ستعود أزرار الدردشة والموسيقى إلى مواضعها الافتراضية على جميع أجهزتك.', { ok: 'إعادة الضبط' }))) return;
+    try {
+      await api.post('/api/settings/floating-buttons/reset');
+      savedPositions.clear();
+      for (const button of [fab, musicFab]) {
+        button.style.left = ''; button.style.top = ''; button.style.right = ''; button.style.bottom = '';
+        button.style.insetInlineStart = ''; button.style.insetInlineEnd = '';
+      }
+      toast('تمت إعادة مواضع الأزرار', 'good');
+    } catch (error) { toast(error.message, 'bad'); }
   });
   host.addEventListener('unread', (e) => { badge.textContent = e.detail; badge.hidden = !e.detail; });
   host.addEventListener('toggle-open', () => chat.markSeen());
@@ -130,10 +203,8 @@ export function mount(el, params) {
     update: (pr) => showTab(pr.tab || 'overview'),
     destroy() {
       destroyed = true; seq++;
-      stopCd(); clearInterval(syncCd); clearTimeout(suppressClickTimer); chat.destroy(); sub?.destroy?.(); offs.forEach((o) => o());
-      fab.removeEventListener('pointerdown', pointerDown); fab.removeEventListener('pointermove', pointerMove);
-      fab.removeEventListener('pointerup', pointerUp); fab.removeEventListener('pointercancel', pointerUp);
-      removeEventListener('resize', resizeFab);
+      stopCd(); clearInterval(syncCd); chat.destroy(); sub?.destroy?.(); offs.forEach((o) => o());
+      dragCleanups.forEach((cleanup) => cleanup());
     },
   };
 }

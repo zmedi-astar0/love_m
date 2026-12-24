@@ -9,7 +9,7 @@ const CHOOSE_MS = 25000;
 function startRound(s, rng, now) {
   s.drawer = s.players[(s.round - 1) % 2];
   s.guesser = s.players.find((p) => p !== s.drawer);
-  s._options = pickN(WORDS, 3, rng);
+  s._options = pickN(s._words || WORDS, Math.min(3, (s._words || WORDS).length), rng);
   s._word = null;
   s.wordLength = 0;
   s.strokes = [];
@@ -29,8 +29,9 @@ export default {
   key: 'drawGuess', name: 'ارسم وخمّن', category: 'drawing', icon: 'palette',
   description: 'أحدكما يرسم الكلمة والآخر يخمّنها بسرعة',
   tickMs: 300,
-  init({ players: [a, b], rng, now }) {
-    const s = { round: 1, rounds: ROUNDS, scores: { [a]: 0, [b]: 0 }, over: false, players: [a, b] };
+  init({ players: [a, b], rng, now, questions = [] }) {
+    const words = questions.map((q) => q.prompt).filter((word) => typeof word === 'string' && word.length >= 2 && word.length <= 30);
+    const s = { round: 1, rounds: ROUNDS, scores: { [a]: 0, [b]: 0 }, over: false, players: [a, b], _words: words.length ? [...new Set([...words, ...WORDS])] : WORDS };
     startRound(s, rng, now());
     return s;
   },

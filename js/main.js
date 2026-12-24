@@ -48,6 +48,7 @@ async function boot() {
   route('/space/:tab', L('./pages/space.js'), { auth: true, needSession: true, key: 'space' });
   route('/profile', L('./pages/profile.js'), { auth: true });
   route('/solo', L('./pages/soloGames.js'), { auth: true });
+  route('/questions', L('./pages/questions.js'), { auth: true });
   route('/settings', L('./pages/settings.js'), { auth: true });
   route('/notifications', L('./pages/notifications.js'), { auth: true });
   await startRouter();

@@ -18,7 +18,7 @@ export function shell(active, content, { wide = false } = {}) {
       <nav class="nav-links">${links}</nav>
       <span class="spacer"></span>
       <a href="#/notifications" class="btn btn-icon btn-ghost" style="position:relative" aria-label="${t('الإشعارات')}">${icon('bell')}<span class="badge" data-unread style="position:absolute;top:2px;inset-inline-end:2px" ${S.unread ? '' : 'hidden'}>${S.unread}</span></a>
-      <a href="#/profile">${avatar({ ...S.user }, { size: 'sm' })}</a>
+      <a href="#/profile" data-user-avatar aria-label="${t('الملف الشخصي')}">${avatar({ ...S.user }, { size: 'sm' })}</a>
     </header>
     <main class="page ${wide ? 'wide' : ''}" id="page">${content}</main>
     <nav class="bottom-nav">${bottom}</nav>`;
@@ -26,4 +26,9 @@ export function shell(active, content, { wide = false } = {}) {
 // يحدّث شارة الإشعارات تلقائيًا
 bus.on('unread', () => {
   document.querySelectorAll('[data-unread]').forEach((b) => { b.textContent = S.unread; b.hidden = !S.unread; });
+});
+bus.on('profile', (user) => {
+  document.querySelectorAll('[data-user-avatar]').forEach((link) => {
+    link.innerHTML = avatar(user, { size: 'sm' }).s;
+  });
 });

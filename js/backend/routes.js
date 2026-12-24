@@ -107,6 +107,33 @@ R('PATCH', '/api/settings', async ({ body }) => {
   }
   return full();
 });
+R('GET', '/api/settings/floating-buttons', async () => {
+  const user = await authUser();
+  const { data, error } = await sb.from('floating_button_preferences')
+    .select('button_key,position_x,position_y').eq('user_id', user.id);
+  if (error) throw error;
+  return { positions: Object.fromEntries((data || []).map((row) => [row.button_key, { x: row.position_x, y: row.position_y }])) };
+});
+R('POST', '/api/settings/floating-buttons/reset', async () => {
+  const user = await authUser();
+  const { error } = await sb.from('floating_button_preferences').delete().eq('user_id', user.id);
+  if (error) throw error;
+  return { ok: true };
+});
+R('POST', '/api/settings/floating-buttons/:button', async ({ params, body }) => {
+  const user = await authUser();
+  if (!['chat', 'music'].includes(params.button)) throw new ApiError('زر غير صالح', 'validation');
+  if (typeof body.x !== 'number' || typeof body.y !== 'number'
+      || !Number.isFinite(body.x) || !Number.isFinite(body.y)
+      || body.x < 0 || body.x > 1 || body.y < 0 || body.y > 1) {
+    throw new ApiError('موضع الزر غير صالح', 'validation');
+  }
+  const { error } = await sb.from('floating_button_preferences').upsert({
+    user_id: user.id, button_key: params.button, position_x: body.x, position_y: body.y,
+  }, { onConflict: 'user_id,button_key' });
+  if (error) throw error;
+  return { ok: true };
+});
 
 async function setProfileImage(field, prefix, file, opts) {
   const user = await authUser();
@@ -136,6 +163,67 @@ R('POST', '/api/profile/avatar', ({ body }) => setProfileImage('avatar_path', 'a
 R('POST', '/api/profile/cover', ({ body }) => setProfileImage('cover_path', 'cover', body.file, { max: 1600, quality: 0.82 }));
 R('POST', '/api/profile/avatar/remove', () => clearProfileImage('avatar_path'));
 R('POST', '/api/profile/cover/remove', () => clearProfileImage('cover_path'));
+
+// ---- مكتبة أسئلة المستخدم ----
+const QUESTION_GAMES = ['quiz', 'trueFalse', 'whoKnows', 'completeSentence', 'guessWord', 'drawGuess'];
+function questionInput(body = {}) {
+  const gameKey = String(body.gameKey || '');
+  const prompt = String(body.prompt || '').trim();
+  const category = String(body.category || 'عام').trim();
+  const difficulty = String(body.difficulty || 'medium');
+  const options = Array.isArray(body.options) ? body.options.map((x) => String(x).trim()) : [];
+  const correctIndex = body.correctIndex === null || body.correctIndex === '' ? null : Number(body.correctIndex);
+  if (!QUESTION_GAMES.includes(gameKey)) throw new ApiError('نوع اللعبة غير صالح', 'validation');
+  if (prompt.length < 2 || prompt.length > 180 || /[<>]/.test(prompt)) throw new ApiError('نص السؤال من حرفين إلى 180 حرفًا', 'validation');
+  if (!category || category.length > 40 || /[<>]/.test(category)) throw new ApiError('التصنيف غير صالح', 'validation');
+  if (!['easy', 'medium', 'hard'].includes(difficulty)) throw new ApiError('مستوى الصعوبة غير صالح', 'validation');
+  if (['quiz', 'trueFalse', 'whoKnows'].includes(gameKey) && (options.length < 2 || options.length > 6 || options.some((x) => !x || x.length > 100 || /[<>]/.test(x)))) {
+    throw new ApiError('أدخل من خيارين إلى ستة خيارات صالحة', 'validation');
+  }
+  if (gameKey === 'trueFalse' && options.length !== 2) throw new ApiError('صح أم خطأ تحتاج إلى خيارين فقط', 'validation');
+  if (['completeSentence', 'guessWord', 'drawGuess'].includes(gameKey) && options.length) throw new ApiError('هذه اللعبة لا تحتاج خيارات', 'validation');
+  if (['quiz', 'trueFalse'].includes(gameKey) && (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= options.length)) {
+    throw new ApiError('حدد الإجابة الصحيحة', 'validation');
+  }
+  if (gameKey === 'whoKnows' && correctIndex !== null) throw new ApiError('لعبة من يعرف الآخر لا تستخدم إجابة صحيحة', 'validation');
+  return { game_key: gameKey, prompt, category, difficulty, options, correct_index: correctIndex, shared: body.shared !== false };
+}
+R('GET', '/api/questions', async () => {
+  const user = await authUser();
+  const { data, error } = await sb.from('game_questions').select('*').eq('owner_id', user.id).order('created_at', { ascending: false });
+  if (error) throw error;
+  return { questions: data || [] };
+});
+R('POST', '/api/questions', async ({ body }) => {
+  const user = await authUser();
+  const { data, error } = await sb.from('game_questions').insert({ owner_id: user.id, ...questionInput(body) }).select().single();
+  if (error) throw error;
+  return { question: data };
+});
+R('PATCH', '/api/questions/:id', async ({ params, body }) => {
+  const user = await authUser();
+  const { data, error } = await sb.from('game_questions').update(questionInput(body)).eq('id', params.id).eq('owner_id', user.id).select().maybeSingle();
+  if (error) throw error;
+  if (!data) throw new ApiError('السؤال غير موجود أو لا تملكه', 'not_found', 404);
+  return { question: data };
+});
+R('POST', '/api/questions/:id/delete', async ({ params }) => {
+  const user = await authUser();
+  const { data, error } = await sb.from('game_questions').delete().eq('id', params.id).eq('owner_id', user.id).select('id').maybeSingle();
+  if (error) throw error;
+  if (!data) throw new ApiError('السؤال غير موجود أو لا تملكه', 'not_found', 404);
+  return { ok: true };
+});
+R('POST', '/api/solo-results', async ({ body }) => {
+  const gameKey = String(body.gameKey || '');
+  const score = Number(body.score);
+  const maxScore = Number(body.maxScore);
+  const resultId = await rpc('record_solo_game', {
+    p_game: gameKey, p_score: score, p_max: maxScore, p_details: body.details || {},
+    p_duration: Math.max(0, Math.round(Number(body.durationMs) || 0)), p_request: String(body.requestId || uuid()),
+  });
+  return { id: resultId };
+});
 
 // ---- الجلسات ----
 R('POST', '/api/sessions', async ({ body }) => {
@@ -226,7 +314,8 @@ R('GET', '/api/sessions/:id/drawings', async ({ params }) => {
 // ---- بطاقات الحب ----
 R('POST', '/api/sessions/:id/cards', async ({ params, body }) => {
   const d = V.card(body);
-  const row = await rpc('send_card', { p_session: params.id, p_template: d.template, p_message: d.message, p_style: d.style });
+  const requestId = typeof body.requestId === 'string' && /^[0-9a-f-]{36}$/i.test(body.requestId) ? body.requestId : uuid();
+  const row = await rpc('send_card', { p_session: params.id, p_template: d.template, p_message: d.message, p_style: d.style, p_request: requestId });
   return { card: cardDto(row) };
 });
 R('GET', '/api/sessions/:id/cards', async ({ params }) => {
@@ -254,7 +343,8 @@ R('GET', '/api/gifts', async () => {
 });
 R('POST', '/api/sessions/:id/gifts', async ({ params, body }) => {
   if (!body.giftId) throw new ApiError('اختر هدية', 'validation');
-  return { ok: true, gift: await rpc('send_gift', { p_session: params.id, p_gift: String(body.giftId) }) };
+  const requestId = typeof body.requestId === 'string' && /^[0-9a-f-]{36}$/i.test(body.requestId) ? body.requestId : uuid();
+  return { ok: true, gift: await rpc('send_gift', { p_session: params.id, p_gift: String(body.giftId), p_request: requestId }) };
 });
 R('POST', '/api/gifts/equip', async ({ body }) => ({ equipped: await rpc('equip_gift', { p_gift: body.giftId ?? null, p_kind: String(body.kind) }) }));
 

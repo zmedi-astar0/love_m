@@ -28,8 +28,12 @@ export function createQuestionGame({ key, name, icon, description, rounds, timeS
   }
   return {
     key, name, icon, category: 'quiz', description, tickMs: 300,
-    init({ players: [a, b], rng, now }) {
-      const s = { total: rounds, index: 0, timeSec, scores: { [a]: 0, [b]: 0 }, over: false, last: null, _items: pickN(bank, rounds, rng), _rng: rng };
+    init({ players: [a, b], rng, now, questions = [] }) {
+      const custom = questions.filter((q) => Array.isArray(q.options) && q.options.length >= 2 && Number.isInteger(q.correct_index))
+        .map((q) => ({ q: q.prompt, c: q.options, a: q.correct_index }));
+      const items = custom.length ? custom : bank;
+      const total = Math.min(rounds, items.length);
+      const s = { total, index: 0, timeSec, scores: { [a]: 0, [b]: 0 }, over: false, last: null, _items: pickN(items, total, rng), _rng: rng };
       load(s, now());
       return s;
     },

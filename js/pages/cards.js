@@ -14,6 +14,7 @@ export const loveCard = (c) => html`<div class="love-card" data-t="${c.template}
 export async function mount(el) {
   const me = S.user.id;
   const draft = { template: 'romance', message: 'أنت أجمل ما حدث لي', style: { font: 'classic', color: '#ffffff', ornament: 'hearts' } };
+  let sendRequestId = null;
   let cards = (await api.get(`/api/sessions/${S.session.id}/cards`)).cards;
 
   const draw = () => {
@@ -52,7 +53,8 @@ export async function mount(el) {
   });
   on(el, 'click', '[data-send]', async (b) => {
     b.disabled = true;
-    try { const { card } = await api.post(`/api/sessions/${S.session.id}/cards`, draft); cards.unshift(card); toast('أُرسلت البطاقة', 'good'); draw(); }
+    sendRequestId ||= crypto.randomUUID();
+    try { const { card } = await api.post(`/api/sessions/${S.session.id}/cards`, { ...draft, requestId: sendRequestId }); sendRequestId = null; if (!cards.some((item) => item.id === card.id)) cards.unshift(card); toast('أُرسلت البطاقة', 'good'); draw(); }
     catch (e) { toast(e.message, 'bad'); }
     b.disabled = false;
   });

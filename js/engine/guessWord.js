@@ -8,8 +8,9 @@ export default {
   key: 'guessWord', name: 'خمّن الكلمة', category: 'quiz', icon: 'letters',
   description: 'أحدكما يختار كلمة سرية والآخر يخمّن حروفها، ثم تتبدلان',
   tickMs: 400,
-  init({ players: [a, b] }) {
-    return { round: 1, rounds: ROUNDS, phase: 'set', letters: LETTERS, maxWrong: MAX_WRONG, scores: { [a]: 0, [b]: 0 }, setter: a, guesser: b, over: false, nextAt: null, last: null, masked: null, hint: '', wrong: 0, guessed: [] };
+  init({ players: [a, b], questions = [] }) {
+    const wordBank = questions.map((q) => q.prompt).filter((word) => typeof word === 'string' && /^[\u0621-\u064A\u064B-\u0652]{2,12}$/.test(word));
+    return { round: 1, rounds: ROUNDS, phase: 'set', letters: LETTERS, maxWrong: MAX_WRONG, scores: { [a]: 0, [b]: 0 }, setter: a, guesser: b, over: false, nextAt: null, last: null, masked: null, hint: '', wrong: 0, guessed: [], _wordBank: wordBank };
   },
   action(s, uid, a, { now }) {
     if (a.type === 'setWord') {
@@ -55,7 +56,7 @@ export default {
     }
     return false;
   },
-  view(s, uid) { return { ...publicState(s), secretWord: uid === s.setter && s._chars && s.phase !== 'set' ? s._chars.join('') : null, length: s._chars ? s._chars.length : 0 }; },
+  view(s, uid) { return { ...publicState(s), secretWord: uid === s.setter && s._chars && s.phase !== 'set' ? s._chars.join('') : null, length: s._chars ? s._chars.length : 0, suggestions: uid === s.setter && s.phase === 'set' ? s._wordBank.slice(0, 12) : [] }; },
   onResume(s, ms) { shiftTimes(s, ms, ['nextAt']); },
   result: (s) => ({ winner: winnerByScore(s), scores: s.scores }),
 };

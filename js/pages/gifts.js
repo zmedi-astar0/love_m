@@ -1,4 +1,4 @@
-import { S } from '../state.js';
+import { S, bus } from '../state.js';
 import { api } from '../api.js';
 import { html, icon, art, toast, modal, on, avatar } from '../lib/dom.js';
 import { playEffect } from '../fx.js';
@@ -9,6 +9,10 @@ const KIND_NAME = Object.fromEntries(KINDS);
 export async function mount(el) {
   let data = await api.get('/api/gifts');
   let kind = 'all';
+  const offs = [bus.on('gift', async () => {
+    try { data = await api.get('/api/gifts'); draw(); }
+    catch (error) { toast(error.message, 'bad'); }
+  })];
   const byId = () => Object.fromEntries(data.catalog.map((g) => [g.id, g]));
   const draw = () => {
     const owned = [...new Set(data.inventory.map((i) => i.giftId))].map((id) => byId()[id]).filter(Boolean);
@@ -32,9 +36,10 @@ export async function mount(el) {
     const m = modal(html`<div class="center">${art(g.art, 'xl')}<h3 style="margin-top:8px">${g.name}</h3><p class="muted">${g.description}</p>
       <p class="hint">ستُرسل إلى ${S.session.partner.displayName}</p><button class="btn btn-primary btn-block" style="margin-top:16px" data-send>${icon('gift')} إرسال هدية مجانية</button></div>`);
     m.el.querySelector('.art').style.cssText = 'width:130px;height:130px;margin:auto';
+    const requestId = crypto.randomUUID();
     m.el.querySelector('[data-send]').onclick = async (e) => {
       e.target.disabled = true;
-      try { await api.post(`/api/sessions/${S.session.id}/gifts`, { giftId: g.id }); toast('وصلت هديتك', 'good'); playEffect(g.effect || 'hearts', 18); m.close(); }
+      try { await api.post(`/api/sessions/${S.session.id}/gifts`, { giftId: g.id, requestId }); toast('وصلت هديتك', 'good'); playEffect(g.effect || 'hearts', 18); m.close(); }
       catch (ex) { toast(ex.message, 'bad'); e.target.disabled = false; }
     };
   });
@@ -44,8 +49,9 @@ export async function mount(el) {
       const { equipped } = await api.post('/api/gifts/equip', { giftId, kind: b.dataset.kind });
       data.equipped = equipped;
       S.user = { ...S.user, ...(await api.get('/api/profile')).user };
-      const tb = document.querySelector('.topbar a[href="#/profile"]'); if (tb) tb.innerHTML = avatar({ ...S.user }, { size: 'sm' }).s;
+      document.querySelectorAll('[data-user-avatar]').forEach((link) => { link.innerHTML = avatar({ ...S.user }, { size: 'sm' }).s; });
       toast(giftId ? 'تم التفعيل' : 'تمت الإزالة', 'good'); draw();
     } catch (e) { toast(e.message, 'bad'); }
   });
+  return { destroy: () => offs.forEach((off) => off()) };
 }
