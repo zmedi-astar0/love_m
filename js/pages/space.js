@@ -86,6 +86,23 @@ export function mount(el, params) {
   };
   const dragCleanups = [];
   const savedPositions = new Map();
+  const localPositionKey = (key) => `ls_fab_${key}`;
+  const readLocalPosition = (key) => {
+    try {
+      const value = JSON.parse(localStorage.getItem(localPositionKey(key)) || 'null');
+      return value && Number.isFinite(value.x) && Number.isFinite(value.y)
+        ? { x: Math.max(0, Math.min(1, value.x)), y: Math.max(0, Math.min(1, value.y)) }
+        : null;
+    } catch (error) {
+      if (error instanceof SyntaxError) return null;
+      toast(error.message, 'bad');
+      return null;
+    }
+  };
+  const saveLocalPosition = (key, position) => {
+    try { localStorage.setItem(localPositionKey(key), JSON.stringify(position)); }
+    catch (error) { toast(error.message, 'bad'); }
+  };
   const applyPosition = (button, key, position, other) => {
     savedPositions.set(key, position);
     const b = bounds(button);
@@ -118,6 +135,7 @@ export function mount(el, params) {
         suppressTimer = setTimeout(() => { suppressClick = false; }, 400);
         const position = normalized(button);
         savedPositions.set(key, position);
+        saveLocalPosition(key, position);
         api.post(`/api/settings/floating-buttons/${key}`, position)
           .catch((error) => toast(error.message, 'bad'));
       }
@@ -149,12 +167,23 @@ export function mount(el, params) {
   }
   makeDraggable(fab, 'chat', () => chat.toggle(), musicFab);
   makeDraggable(musicFab, 'music', () => go('/space/music'), fab);
+  for (const [button, key, other] of [[fab, 'chat', musicFab], [musicFab, 'music', fab]]) {
+    const position = readLocalPosition(key);
+    if (position) applyPosition(button, key, position, other);
+  }
+  const openUnreadOnHover = (event) => {
+    if (event.pointerType === 'mouse' && !badge.hidden) chat.open();
+  };
+  fab.addEventListener('pointerenter', openUnreadOnHover);
+  dragCleanups.push(() => fab.removeEventListener('pointerenter', openUnreadOnHover));
   api.get('/api/settings/floating-buttons').then(({ positions }) => {
     if (positions?.chat && Number.isFinite(positions.chat.x) && Number.isFinite(positions.chat.y)) {
       applyPosition(fab, 'chat', positions.chat, musicFab);
+      saveLocalPosition('chat', positions.chat);
     }
     if (positions?.music && Number.isFinite(positions.music.x) && Number.isFinite(positions.music.y)) {
       applyPosition(musicFab, 'music', positions.music, fab);
+      saveLocalPosition('music', positions.music);
     }
   }).catch((error) => toast(error.message, 'bad'));
   on(el, 'click', '[data-reset-fabs]', async () => {
@@ -166,10 +195,16 @@ export function mount(el, params) {
         button.style.left = ''; button.style.top = ''; button.style.right = ''; button.style.bottom = '';
         button.style.insetInlineStart = ''; button.style.insetInlineEnd = '';
       }
+      for (const key of ['chat', 'music']) {
+        try { localStorage.removeItem(localPositionKey(key)); }
+        catch (error) { toast(error.message, 'bad'); }
+      }
       toast('تمت إعادة مواضع الأزرار', 'good');
     } catch (error) { toast(error.message, 'bad'); }
   });
-  host.addEventListener('unread', (e) => { badge.textContent = e.detail; badge.hidden = !e.detail; });
+  host.addEventListener('unread', (e) => {
+    badge.textContent = e.detail; badge.hidden = !e.detail; fab.classList.toggle('has-unread', !!e.detail);
+  });
   host.addEventListener('toggle-open', () => chat.markSeen());
 
   let sub = null; let curTab = null; let seq = 0; let destroyed = false;

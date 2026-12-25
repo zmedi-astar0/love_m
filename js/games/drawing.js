@@ -22,8 +22,12 @@ export const collabDraw = {
       if (e.target.closest('[data-fin]')) send({ type: 'finish' });
     });
     return {
-      update(v) { if (!board.drawing() && board.signature() !== `${v.strokes.length}:${v.strokes[v.strokes.length - 1]?.id || ''}`) board.setStrokes(v.strokes); },
+      update(v) {
+        if (!board.drawing() && board.signature() !== `${v.strokes.length}:${v.strokes[v.strokes.length - 1]?.id || ''}`) board.setStrokes(v.strokes);
+        board.setLayers(v.layers);
+      },
       event: (ev) => board.applyEvent(ev),
+      destroy() { board.destroy(); },
     };
   },
 };
@@ -45,7 +49,7 @@ export const drawGuess = {
         const drawer = v.drawer === me.id;
         const key = `${v.round}:${v.phase}:${v.word}:${v.options?.join()}`;
         if (key !== phase) {
-          phase = key; stopT?.();
+          phase = key; stopT?.(); board?.destroy();
           root.innerHTML = html`
             <div class="row" style="justify-content:space-between"><span class="muted">جولة ${v.round} من ${v.rounds}</span><span class="countdown" ${v.phase === 'draw' ? '' : 'hidden'}>${icon('clock')}<span id="tl"></span></span></div>
             ${v.phase === 'choose' ? (drawer ? html`<p><b>اختر كلمة لترسمها</b></p><div class="row wrap" style="justify-content:center">${v.options.map((w) => html`<button class="btn btn-primary" data-w="${w}">${w}</button>`)}</div>` : html`<p class="muted center">${v.drawer === me.id ? '' : partner.displayName} يختار الكلمة…</p>`) : ''}
@@ -55,17 +59,18 @@ export const drawGuess = {
             ${v.phase === 'draw' && !drawer ? html`<div class="row"><input class="input" id="gi" placeholder="اكتب تخمينك" autocomplete="off"><button class="btn btn-primary" data-g>${icon('send')}</button></div>` : ''}
             <div class="row wrap" id="gl"></div>`.s;
           board = createBoard(root.querySelector('#bd'), { me: me.id, readonly: !(drawer && v.phase === 'draw'), tools: drawer && v.phase === 'draw', onDraw: (m) => send(m) });
-          board.setStrokes(v.strokes);
+          board.setStrokes(v.strokes); board.setLayers(v.layers);
           if (v.phase === 'draw') stopT = tickTo(root.querySelector('#tl'), () => cur.deadline, clock);
           if (v.phase === 'choose') stopT = null;
         } else if (!board.drawing()) board.setStrokes(v.strokes);
+        if (board) board.setLayers(v.layers);
         const gl = root.querySelector('#gl');
         if (gl) gl.innerHTML = v.guesses.map((g) => `<span class="chip ${g.ok ? 'active' : ''}"></span>`).join('');
         if (gl) [...gl.children].forEach((c, i) => { c.textContent = v.guesses[i].text; });
         if (v.phase === 'draw' && !drawer) root.querySelector('#gi')?.focus();
       },
       event: (ev) => board?.applyEvent(ev),
-      destroy() { stopT?.(); },
+      destroy() { stopT?.(); board?.destroy(); },
     };
   },
 };
@@ -74,7 +79,7 @@ export const drawChallenge = {
   mount(el, { me, partner, send }) {
     const clock = makeClock();
     el.innerHTML = '<div class="col" id="dc"></div>';
-    const root = el.firstChild; let phase = ''; let board = null; let stopT; let cur; let rated = false;
+    const root = el.firstChild; let phase = ''; let board = null; let secondaryBoard = null; let stopT; let cur; let rated = false;
     root.addEventListener('click', (e) => {
       if (e.target.closest('[data-done]')) { send({ type: 'done' }); e.target.closest('[data-done]').disabled = true; }
       const r = e.target.closest('[data-r]'); if (r) { send({ type: 'rate', value: +r.dataset.r }); }
@@ -84,24 +89,24 @@ export const drawChallenge = {
       update(v, room) {
         clock.sync(room); cur = v;
         if (v.phase !== phase) {
-          phase = v.phase; stopT?.();
+          phase = v.phase; stopT?.(); board?.destroy(); secondaryBoard?.destroy(); secondaryBoard = null;
           if (v.phase === 'draw') {
             root.innerHTML = html`<div class="row" style="justify-content:space-between"><b class="h3">${v.prompt}</b><span class="countdown">${icon('clock')}<span id="tl"></span></span></div><div id="bd"></div>
               <button class="btn btn-primary" data-done>${icon('check')} انتهيت</button><p class="hint center">رسمة الطرف الآخر مخفية حتى ينتهي الوقت أو ينتهيا معًا</p>`.s;
             board = createBoard(root.querySelector('#bd'), { me: me.id, onDraw: (m) => send(m) });
-            board.setStrokes(v.strokes[me.id] || []);
+            board.setStrokes(v.strokes[me.id] || []); board.setLayers(v.layers?.[me.id]);
             stopT = tickTo(root.querySelector('#tl'), () => cur.deadline, clock);
           } else {
             root.innerHTML = html`<b class="h3 center">${v.prompt}</b><div class="gm-two"><div><p class="center muted">رسمتك</p><div id="b1"></div></div><div><p class="center muted">رسمة ${partner.displayName}</p><div id="b2"></div></div></div>
               <div id="rt"></div><button class="btn btn-sm" data-save style="align-self:center">${icon('image')} حفظ رسمتي</button>`.s;
-            board = createBoard(root.querySelector('#b1'), { me: me.id, readonly: true, tools: false }); board.setStrokes(v.strokes[me.id] || []);
-            const b2 = createBoard(root.querySelector('#b2'), { me: partner.id, readonly: true, tools: false }); b2.setStrokes(v.strokes[partner.id] || []);
+            board = createBoard(root.querySelector('#b1'), { me: me.id, readonly: true, tools: false }); board.setStrokes(v.strokes[me.id] || []); board.setLayers(v.layers?.[me.id]);
+            secondaryBoard = createBoard(root.querySelector('#b2'), { me: partner.id, readonly: true, tools: false }); secondaryBoard.setStrokes(v.strokes[partner.id] || []); secondaryBoard.setLayers(v.layers?.[partner.id]);
           }
         }
         const rt = root.querySelector('#rt');
         if (rt) rt.innerHTML = v.rated[me.id] ? '<p class="muted center">بانتظار تقييم الطرف الآخر…</p>' : html`<p class="center"><b>قيّم رسمة ${partner.displayName}</b></p><div class="row" style="justify-content:center">${[1, 2, 3, 4, 5].map((n) => html`<button class="btn btn-icon" data-r="${n}">${n}${icon('star')}</button>`)}</div>`.s;
       },
-      destroy() { stopT?.(); },
+      destroy() { stopT?.(); board?.destroy(); secondaryBoard?.destroy(); },
     };
   },
 };

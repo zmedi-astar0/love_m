@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registry } from '../js/engine/registry.js';
+import { applyDraw } from '../js/engine/drawing.js';
 import { createGameNet } from '../js/backend/game.js';
 import { mulberry32, publicState } from '../js/engine/util.js';
 import { GAME_RULES } from '../js/games/meta.js';
@@ -184,6 +185,30 @@ test('الرسم: يحدد الحدود ويمنع تعديل خط الغير و
   act('drawChallenge', s, A, { type: 'done' }); act('drawChallenge', s, B, { type: 'done' });
   assert.equal(s.phase, 'rate');
   assert.ok(registry.drawChallenge.view(s, B).strokes[A]);
+});
+test('أدوات الرسم تحفظ بيانات الأشكال وتزامن تغييرات الطبقات بأمان', () => {
+  const strokes = [];
+  const layers = [{ id: 'layer-base', uid: null, name: 'الطبقة 1', visible: true, opacity: 1 }];
+  const drawn = applyDraw(strokes, A, {
+    type: 'draw', id: 'rect-1', tool: 'rect', c: '#ff0000', w: 5, opacity: .6,
+    layerId: 'layer-base', pts: [.1, .2, .8, .9],
+  }, layers);
+  assert.equal(strokes[0].tool, 'rect');
+  assert.equal(strokes[0].opacity, .6);
+  assert.deepEqual(drawn.event.pts, [.1, .2, .8, .9]);
+
+  const layer = { id: 'layer-a', name: 'طبقة جديدة' };
+  applyDraw(strokes, A, { type: 'layer', operation: 'add', layer }, layers);
+  const opacityUpdate = applyDraw(strokes, A, {
+    type: 'layer', operation: 'update', id: layer.id, layer: { visible: false, opacity: .4 },
+  }, layers);
+  assert.equal(layers[1].visible, false);
+  assert.equal(layers[1].opacity, .4);
+  assert.equal(opacityUpdate.event.type, 'layers');
+  assert.throws(() => applyDraw(strokes, B, { type: 'layer', operation: 'delete', id: layer.id }, layers));
+  assert.throws(() => applyDraw(strokes, A, {
+    type: 'draw', id: 'bad-fill', tool: 'bucket', layerId: 'layer-base', pts: [.5, .5],
+  }, layers));
 });
 test('الثعبان: الاصطدام بالجدار وتحديد الفائز', () => {
   const s = mk('snake'); const c = ctx();

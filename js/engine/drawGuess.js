@@ -1,9 +1,9 @@
 import { GameError, pickN, normAr, winnerByScore, publicState, shiftTimes } from './util.js';
 import { applyDraw } from './drawing.js';
 
-const WORDS = ['بيت', 'شجرة', 'قطة', 'سيارة', 'شمس', 'قمر', 'وردة', 'كتاب', 'نظارة', 'طائرة', 'سمكة', 'قلب', 'هاتف', 'ساعة', 'مظلة', 'جبل', 'بحر', 'كرسي', 'تفاحة', 'موزة', 'دراجة', 'قارب', 'نجمة', 'فراشة', 'قهوة', 'خاتم', 'هدية', 'كلب', 'مفتاح', 'قلعة'];
+const WORDS = ['بيت', 'شجرة', 'قطة', 'سيارة', 'شمس', 'قمر', 'وردة', 'كتاب', 'نظارة', 'طائرة', 'سمكة', 'قلب', 'هاتف', 'ساعة', 'مظلة', 'جبل', 'بحر', 'كرسي', 'تفاحة', 'موزة', 'دراجة', 'قارب', 'نجمة', 'فراشة', 'قهوة', 'خاتم', 'هدية', 'كلب', 'مفتاح', 'قلعة', 'house', 'tree', 'cat', 'car', 'sun', 'moon', 'flower', 'book', 'glasses', 'plane', 'fish', 'heart', 'phone', 'clock', 'umbrella', 'mountain', 'sea', 'chair', 'apple', 'banana', 'bicycle', 'boat', 'star', 'butterfly', 'coffee', 'ring', 'gift', 'dog', 'key', 'castle'];
 const ROUNDS = 4;
-const DRAW_MS = 70000;
+const DRAW_MS = 60000;
 const CHOOSE_MS = 25000;
 
 function startRound(s, rng, now) {
@@ -13,6 +13,7 @@ function startRound(s, rng, now) {
   s._word = null;
   s.wordLength = 0;
   s.strokes = [];
+  s.layers = [{ id: 'layer-base', uid: null, name: 'الطبقة 1', visible: true, opacity: 1 }];
   s.guesses = [];
   s.phase = 'choose';
   s.deadline = now + CHOOSE_MS;
@@ -71,9 +72,10 @@ export default {
       }
       return;
     }
-    if (['draw', 'undo', 'clear'].includes(a.type)) {
+    if (['draw', 'undo', 'clear', 'layer'].includes(a.type)) {
       if (uid !== s.drawer || s.phase !== 'draw') throw new GameError('الرسم للرسّام فقط أثناء الجولة');
-      return applyDraw(s.strokes, uid, a);
+      s.layers ||= [{ id: 'layer-base', uid: null, name: 'الطبقة 1', visible: true, opacity: 1 }];
+      return applyDraw(s.strokes, uid, a, s.layers);
     }
     throw new GameError('أمر غير معروف');
   },

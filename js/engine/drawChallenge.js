@@ -11,13 +11,18 @@ export default {
   init({ players: [a, b], rng, now }) {
     return {
       prompt: pick(PROMPTS, rng), phase: 'draw', deadline: now() + DRAW_MS, strokes: { [a]: [], [b]: [] },
+      layers: {
+        [a]: [{ id: 'layer-base', uid: null, name: 'الطبقة 1', visible: true, opacity: 1 }],
+        [b]: [{ id: 'layer-base', uid: null, name: 'الطبقة 1', visible: true, opacity: 1 }],
+      },
       done: {}, _ratings: {}, rated: {}, scores: { [a]: 0, [b]: 0 }, over: false,
     };
   },
   // رسمة الطرف الآخر مخفية حتى مرحلة التقييم
   view(s, uid) {
     const strokes = s.phase === 'draw' ? { [uid]: s.strokes[uid] } : s.strokes;
-    return { ...publicState(s), strokes };
+    const layers = s.phase === 'draw' ? { [uid]: s.layers[uid] } : s.layers;
+    return { ...publicState(s), strokes, layers };
   },
   action(s, uid, a) {
     if (a.type === 'done') {
@@ -41,9 +46,11 @@ export default {
       }
       return;
     }
-    if (['draw', 'undo', 'clear'].includes(a.type)) {
+    if (['draw', 'undo', 'clear', 'layer'].includes(a.type)) {
       if (s.phase !== 'draw') throw new GameError('انتهى وقت الرسم');
-      const r = applyDraw(s.strokes[uid], uid, a);
+      s.layers ||= {};
+      s.layers[uid] ||= [{ id: 'layer-base', uid: null, name: 'الطبقة 1', visible: true, opacity: 1 }];
+      const r = applyDraw(s.strokes[uid], uid, a, s.layers[uid]);
       if (!r) throw new GameError('أمر غير معروف');
       return { silent: a.type !== 'clear' }; // لا نكشف الخطوط للطرف الآخر أثناء الرسم
     }
